@@ -1,2 +1,2 @@
-# alivi-mobile-teste
-Ambiente de testes da ALIVI MOBILE
+# alivi-mobile
+ALIVI IA — Aplicativo móvel Android e iOS
