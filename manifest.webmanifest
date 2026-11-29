@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "ALIVI — Assistente Pessoal e Gestão de Negócios",
-  "short_name": "ALIVI",
+  "name": "ALIVI TESTE — Homologação",
+  "short_name": "ALIVI TESTE",
   "description": "Sua assistente pessoal e de gestão de negócios: chat, lembretes, voz e organização.",
   "lang": "pt-BR",
   "start_url": "./",
