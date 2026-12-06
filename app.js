@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.11',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.12',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -874,10 +874,62 @@ function aliviRenderDaily(){const el=$('daily-summary');if(!el)return;el.textCon
 async function aliviRefreshDaily(){const g=generation,who=uid;if(!who)return;const b=$('daily-refresh');b.disabled=true;try{await syncManagement();if(g===generation&&who===uid)aliviRenderDaily();}finally{b.disabled=false;}}
 
 
-// 3.11.11 — roteamento determinístico dos comandos naturais de gestão.
+// 3.11.12 — roteamento determinístico dos comandos naturais de gestão.
 function aliviConfirmedCompany(rows){const matches=rows.filter(x=>String(x.memory_key).startsWith('explicit:')&&/\b(?:minha|nossa) empresa(?: de teste)? (?:se chama|chama-se|tem o nome de|e)\b/.test(agendaNorm(x.memory_value)));const names=[...new Set(matches.map(x=>x.memory_value.replace(/^.*?\bempresa(?: de teste)?\s+(?:se chama|chama-se|tem o nome de|[ée])\s+/iu,'').replace(/[.!?]+$/,'').trim()).filter(Boolean))];return names.length===1?names[0]:'';}
 async function aliviReportCompany(k,g){if(k==='finance')return '';try{const rows=await readChatMemories();return g===generation?aliviConfirmedCompany(rows):'';}catch{return '';}}
-function aliviBalanceQuestion(q){return /^(?:qual (?:e )?o |quanto (?:tenho|ha) (?:no|em) )?saldo(?: atual)? (?:do |de |no )?caixa(?: (?:da minha empresa|da nossa empresa|da empresa|empresarial|pessoal))?[.!?]*$/.test(agendaNorm(reminderRequestText(q)));}
+// 3.11.12 — consultas estruturadas, somente leitura, independentes da conversa.
+// Cada cláusula precisa ser compreendida por inteiro; não executar ações por palavras soltas.
+function aliviReadPlan(q){
+ const t=agendaNorm(reminderRequestText(q)).replace(/[.!?]+$/,'').trim();
+ if(!t||/\b(?:exemplo|hipotetico|simulacao|como calcular|como funciona|se eu|se fosse|previsao|projecao)\b/.test(t))return null;
+ const clauses=t.split(/\s*(?:[;?]\s*|(?<!\bqual),?\s+e\s+(?=(?:qual|quais|quanto|quantos|quantas|como se chama|o saldo|o nome|meu saldo|saldo|estoque|minha agenda|meus compromissos)\b))/).filter(Boolean);
+ if(clauses.length>6)return null;
+ const plan=[];
+ // Preserve the existing all-reminders list and short stock-report command.
+ if(clauses.length===1&&(/^(?:liste|mostre|consulte) (?:meus )?lembretes$/.test(t)||t==='estoque'))return null;
+ for(let c of clauses){
+  c=c.replace(/^[,\s]+|[,\s.!?]+$/g,'').replace(/^(?:tambem|agora|por favor)\s+/,'');
+  if(/^(?:(?:qual (?:e )?o |o )?nome (?:da|de) (?:minha|nossa) empresa(?: de teste)?|como (?:se chama|chama) (?:a )?(?:minha|nossa) empresa(?: de teste)?)$/.test(c)){plan.push({type:'company'});continue;}
+  if(/^(?:(?:qual (?:e )?|mostre |consulte |informe |diga |me diga )?(?:o |meu |nosso )?saldo(?: atual)?(?: (?:do|de|no|em) (?:meu |nosso |o )?caixa| (?:do|da) (?:meu |minha |nosso |nossa )?empresa| (?:do|de) (?:meu |nosso )?financeiro)?(?: (?:da minha empresa|da nossa empresa|da empresa|empresarial|pessoal))?|quanto (?:eu )?(?:tenho|temos|ha|tem) (?:no|em) (?:meu |nosso )?caixa(?: (?:da minha empresa|da nossa empresa|da empresa|empresarial|pessoal))?)$/.test(c)){
+   plan.push({type:'balance',scope:/\bpessoal\b/.test(c)?'finance':/\b(?:empresa|empresarial)\b/.test(c)?'business':'',clause:c});continue;
+  }
+  if(/^(?:(?:qual (?:e )?o |mostre |consulte |informe )?(?:meu |nosso |o )?(?:saldo (?:atual )?(?:do|de) )?estoque(?: atual| da minha empresa| empresarial)?|quanto (?:tenho|temos) (?:no|em) (?:meu )?estoque)$/.test(c)){plan.push({type:'stock'});continue;}
+  if(/^(?:(?:quais (?:sao )?(?:os |meus |nossos )?|mostre (?:os |meus )?|tenho (?:algum |alguns )?)(?:compromissos?|reunioes?|lembretes?)(?: (?:de |para )?(?:hoje|amanha))?|(?:mostre |consulte |qual (?:e )?)?(?:a |minha |nossa )?agenda(?: (?:de |para )?(?:hoje|amanha))?|o que (?:tenho|temos) (?:na agenda|agendado)(?: (?:para )?(?:hoje|amanha))?)$/.test(c)){plan.push({type:'agenda',day:/\bamanha\b/.test(c)?'tomorrow':'today',reminders:/\blembretes?\b/.test(c)});continue;}
+  return null;
+ }
+ return plan.length?plan:null;
+}
+async function aliviReadAnswer(plan,q,history,g){
+ const account=uid,current=()=>!!account&&account===uid&&g===generation;
+ const needsCompany=plan.some(x=>x.type==='company'||x.type==='balance');
+ const needsManagement=plan.some(x=>x.type!=='company');
+ // Company and management queries run in parallel; never borrow numbers from chat history.
+ const [mem]=await Promise.all([needsCompany?readMemories(10000).then(rows=>({rows}),()=>({error:true})):Promise.resolve({rows:[]}),needsManagement?syncManagement():Promise.resolve()]);
+ if(!current())return '';
+ const synced=$('management-sync').textContent.startsWith('Sincronizado')&&!Object.keys(pending).length;
+ const company=mem.error?'':aliviConfirmedCompany(mem.rows);
+ const lines=[];const today=localDay();
+ for(const item of plan){
+  if(item.type==='company'){lines.push(mem.error?'Não consegui consultar sua memória no servidor.':company?'O nome registrado na sua memória é '+company+'.':'Não encontrei um único nome de empresa confirmado na sua memória.');continue;}
+  if(!synced){lines.push('Não consegui confirmar '+(item.type==='balance'?'o saldo financeiro':item.type==='stock'?'o estoque':'a agenda')+' no servidor. Confira a sincronização e tente novamente.');continue;}
+  if(item.type==='balance'){
+   const k=item.scope||aliviBookScope(item.clause,history);if(!k){lines.push('Você quer o saldo do caixa pessoal ou empresarial?');continue;}
+   const entries=ledger[k].filter(r=>r.date<=today&&r.status!=='pending');
+   const balance=entries.reduce((n,r)=>n+(r.kind==='expense'?-r.amount:r.amount),0);
+   lines.push('Saldo atual do caixa '+(k==='business'?(company?'da '+company:'empresarial'):'pessoal')+': '+money(balance)+'. '+(entries.length?'Conforme os lançamentos sincronizados até '+agendaDateLabel(today)+'.':'Nenhum lançamento liquidado registrado até hoje.'));continue;
+  }
+  if(item.type==='stock'){
+   const totals=new Map();for(const r of ledger.stock.filter(r=>r.date<=today)){const key=AliviReports.stockKey(r.title),old=totals.get(key)||{title:AliviReports.stockTitle(r.title),n:0};old.n+=(r.kind==='in'?1:-1)*r.amount;totals.set(key,old);}
+   lines.push('Estoque registrado até '+agendaDateLabel(today)+':\n'+(totals.size?[...totals.values()].sort((a,b)=>a.title.localeCompare(b.title)).map(r=>r.title+': '+kilos(r.n)+(r.n<0?' (saldo negativo: conferir)':'')).join('\n'):'Nenhum movimento de estoque registrado.'));continue;
+  }
+  if(item.type==='agenda'){
+   const day=item.day==='tomorrow'?agendaDay(1):today;
+   const rows=agenda.filter(r=>!r.done&&(r.daily?r.date<=day:r.date===day)&&(item.reminders?(r.reminder&&!r.parentId||r.silentReminder):!r.parentId)).sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99'));
+   lines.push((item.reminders?'Lembretes':'Agenda')+' de '+agendaDateLabel(day)+':\n'+(rows.length?rows.map(r=>(r.time||'Sem horário')+' — '+r.title+(r.notify===false?' (sem aviso)':'')).join('\n'):'Nenhum registro pendente para este dia.'));continue;
+  }
+ }
+ return lines.join('\n\n');
+}
 function aliviBookScope(q,history=[],books=ledger){
  const scope=s=>{const n=agendaNorm(s);return /\b(?:pessoal|minha conta pessoal|meu caixa pessoal)\b/.test(n)?'finance':/\b(?:empresa|empresarial|negocio|negocios)\b/.test(n)?'business':'';};
  const direct=scope(q);if(direct)return direct;
@@ -940,7 +992,7 @@ async function sendChat(){
  const attachedImage=aliviPendingImage;
  const originalQuestion=$('message').value.trim()||(attachedImage?'Descreva esta imagem em português.':'');
  const exception=attachedImage?{text:originalQuestion,silent:false}:aliviNoticeException(originalQuestion);
- const q=exception.text;const reportSpec=!attachedImage?AliviReports.intent(q,localDay()):null;
+ const q=exception.text;const readPlan=!attachedImage?aliviReadPlan(q):null;const reportSpec=!attachedImage&&!readPlan?AliviReports.intent(q,localDay()):null;
  if(!q||!uid)return;
  if(busy){$('chat-notice').textContent='Ainda estou processando uma mensagem. Seu texto foi mantido.';return;}
  if(!attachedImage&&/^(?:alivi[,!\s]+)?(?:quero|gostaria de|preciso|pode|abra|abrir|vou)?\s*(?:enviar|mandar|registrar|fazer|abrir)?\s*(?:um|uma)?\s*(?:feedback|sugest[aã]o|reclama[cç][aã]o|relat[oa]r? problema)(?:\s+(?:para|à|a)\s+(?:equipe|alivi))?[.!?]?$/iu.test(q)){
@@ -1002,9 +1054,8 @@ async function sendChat(){
    if(reportSpec.error)directReply=reportSpec.error;
    else if(reportSpec.previous){const last=[...visibleMessages()].reverse().find(m=>m.role==='assistant'&&AliviReports.parse(m.text));if(last){directReply=last.text;pdfText=last.text;receipt='Relatório';}else directReply='Solicite primeiro um relatório de fluxo de caixa, despesas ou estoque e depois peça para gerar em PDF.';}
    else{await syncManagement();if(g!==generation)return;const k=reportSpec.kind==='auto'?aliviBookScope(q,localHistory):reportSpec.kind;if(!k)directReply='Você deseja o relatório financeiro pessoal ou empresarial? Diga, por exemplo, “relatório de fluxo de caixa empresarial”.';else if(!ledger[k].length&&!$('management-sync').textContent.startsWith('Sincronizado'))directReply='Não consegui confirmar os dados do '+(k==='stock'?'estoque':'financeiro')+' no servidor. Não vou emitir um relatório zerado sem confirmação. Confira a sincronização e tente novamente.';else{const company=await aliviReportCompany(k,g);if(g!==generation)return;directReply=AliviReports.build({...reportSpec,kind:k,company},ledger,$('management-sync').textContent);if(reportSpec.pdf)pdfText=directReply;receipt='Relatório';}}
-  }else if(!attachedImage&&aliviBalanceQuestion(q)){
-   await syncManagement();if(g!==generation)return;
-   const k=aliviBookScope(q,localHistory);if(!k)directReply='Você quer o saldo do caixa pessoal ou empresarial?';else if(!$('management-sync').textContent.startsWith('Sincronizado'))directReply='Não consegui confirmar o saldo no servidor. Confira a sincronização e tente novamente.';else{const today=localDay();const entries=ledger[k].filter(r=>r.date<=today&&r.status!=='pending');const balance=entries.reduce((n,r)=>n+(r.kind==='expense'?-r.amount:r.amount),0);const company=await aliviReportCompany(k,g);if(g!==generation)return;directReply='Saldo atual do caixa '+(k==='business'?(company?'da '+company:'empresarial'):'pessoal')+': '+money(balance)+'. Conforme os lançamentos sincronizados até '+agendaDateLabel(today)+'.';}
+  }else if(readPlan){
+   directReply=await aliviReadAnswer(readPlan,q,localHistory,g);if(g!==generation)return;
   }else if(isDaily){
    await syncManagement();
    if(g!==generation)return;
@@ -1829,7 +1880,7 @@ async function aliviCheckVersion(){if(aliviUpdateChecking)return;aliviUpdateChec
  }catch{$('alivi-version-available').textContent='Versão publicada: não foi possível consultar.';}finally{aliviUpdateChecking=false;}}
 void aliviCheckVersion();setInterval(()=>void aliviCheckVersion(),60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void aliviCheckVersion()});
 
-// 3.11.11 — confirmação local de ações, individual e discreta.
+// 3.11.12 — confirmação local de ações, individual e discreta.
 let aliviSilentWrite=false;
 function aliviNoticeException(q){const re=/[,;.!\s]+(?:mas\s+)?(?:n[aã]o\s+precisa\s+(?:me\s+)?(?:avisar|notificar|enviar(?:\s+me)?(?:\s+(?:um|uma|o|a))?(?:\s+(?:aviso|notifica[cç][aã]o|lembrete))?)|sem\s+(?:aviso|notifica[cç][aã]o)(?:\s+extern[ao])?|n[aã]o\s+(?:me\s+)?(?:avise|notifique|envie\s+(?:uma?\s+)?notifica[cç][aã]o))\s*(?:disso|sobre isso|deste registro)?[.!?]*$/iu;const m=String(q).match(re);return m?{text:q.slice(0,m.index).trim(),silent:true}:{text:q,silent:false};}
 const aliviReceiptKey=account=>'alivi-teste-receipts-v1:'+account;

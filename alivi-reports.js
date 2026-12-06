@@ -1,4 +1,4 @@
-/* ALIVI 3.11.11 — relatórios determinísticos, sem API externa. Valores em centavos/gramas. */
+/* ALIVI 3.11.12 — relatórios determinísticos, sem API externa. Valores em centavos/gramas. */
 const AliviReports=(()=>{
  const HEADER='ALIVI IA — Gestão Inteligente de Negócios';
  const norm=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
