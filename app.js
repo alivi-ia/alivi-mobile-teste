@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.4',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.5',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -565,6 +565,7 @@ function normalizeMemory(v){return String(v||'').normalize('NFKC').toLocaleLower
 const memoryCommand=/\b(?:memorize|memorizar|memoriza|lembre[- ]?se(?:\s+de)?|lembre\s+(?:de|que)|(?:guarde|guardar|guarda|salve|salvar|salva|anote|anotar|anota|registre|registrar)\s+(?:(?:isso|esta\s+informa[cç][aã]o|esse\s+detalhe)\s+)?(?:na|em)\s+(?:(?:minha|sua)\s+)?mem[oó]ria)\b/iu;
 function memoryFact(q){
  const s=String(q||'').trim();
+ if(/\b(?:n[aã]o|nunca)\s+me\s+(?:lembre|lembra|avise|notifique)\b/iu.test(s))return '';
  if(/\b(?:n[aã]o|nunca)\s+(?:(?:quero|gostaria)\s+que\s+)?(?:memorize|memorizar|memoriza|guarde|guardar|salve|salvar|anote|registre|lembre)/iu.test(s))return '';
  const m=memoryCommand.exec(s);if(!m)return '';
  const after=s.slice(m.index+m[0].length).replace(/^\s*(?:[:,;–-]\s*)?(?:de\s+que\s+|que\s+)?/iu,'').trim();
@@ -857,7 +858,8 @@ async function sendChat(){
  let aiStarted=null,aiEnded=null,saveStarted=null;
  const g=generation;
  const isDaily=!attachedImage&&aliviDailyIntent(q);
- const isReminder=!attachedImage&&!isDaily&&isReminderIntent(q);
+ const noReminder=!attachedImage&&/^(?:nao|nunca)\s+(?:me\s+)?(?:avise|avisa|lembre|lembra|notifique|notifica|envie (?:um |uma )?(?:aviso|lembrete|notificacao))\b/.test(agendaNorm(reminderRequestText(q)));
+ const isReminder=!attachedImage&&!isDaily&&!noReminder&&isReminderIntent(q);
  const nameChange=(!attachedImage&&!isDaily&&!isReminder)?aliviNameCommand(q):null;
  const memoryChange=(!attachedImage&&!isDaily&&!isReminder&&!nameChange)?aliviMemoryCorrection(q):null;
  $('send').disabled=true;$('chat-notice').textContent=attachedImage?'Analisando a imagem com segurança...':isReminder?'Conferindo lembrete e sincronização...':'Consultando ALIVI...';
@@ -880,7 +882,7 @@ async function sendChat(){
   if(g!==generation)return;
   const history=($('memory-only').checked?[]:visibleMessages().slice(-20)).map(m=>({role:m.role,text:m.text.slice(0,1500)}));
   // Comandos explícitos e lembretes não precisam baixar a memória duas vezes.
-  const fact=(isReminder||attachedImage||nameChange||memoryChange)?'':memoryFact(q);
+  const fact=(noReminder||isReminder||attachedImage||nameChange||memoryChange)?'':memoryFact(q);
   const listMemory=!isReminder&&!attachedImage&&!fact&&!nameChange&&!memoryChange&&/\b(?:mostre|liste|exiba|consulte|quais)\b[\s\S]*\bmem[oó]rias?\b[\s\S]*\b(?:salvas?|permanentes?)\b/iu.test(q);
   let memory=[];
   // Pré-leitura paralela; a rejeição é tratada mesmo se uma ação local responder.
@@ -898,6 +900,8 @@ async function sendChat(){
    await syncManagement();
    if(g!==generation)return;
    directReply=aliviDailyText();
+  }else if(noReminder){
+   directReply='Não criei nenhum lembrete ou notificação. Para cancelar um lembrete existente, diga “Cancele o lembrete” seguido do título.';
   }else if(isReminder){
    await syncManagement();
    if(g!==generation)return;
@@ -1194,53 +1198,69 @@ function extendedManagement(q){const t=q.trim().replace(/^alivi[,!:]?\s*/iu,'').
 }
 
 
-// 3.10.8 — Tolerância a transcrição de voz (“vi me avise”) sem encaminhar o lembrete à IA.
+// 3.11.5 — Intenção de lembrete por voz e texto, antes de memória.
 function reminderCleanVoiceLead(q){
  let t=String(q||'').trim();
- // Mantém compatibilidade com “ALIVI, agenda...”, “ALIVI, me avise...”.
- t=t.replace(/^(?:oi\s+|ei\s+)?alivi[,!:\s]*/iu,'');
- // O reconhecimento do navegador às vezes transcreve “ALIVI” como “vi”/“ali vi”.
- // Remover apenas quando seguido de um comando EXPLÍCITO de lembrete evita enganos.
- t=t.replace(/^(?:ali\s*vi|alvi|aliv|ali|vi)[,!:\s]+(?=(?:me\s+)?(?:avise|avisa|avisar|lembre|lembra|lembrar|notifique|notifica|notificar)\b)/iu,'');
+ // Nomes completos só no início, sem remover palavras do assunto.
+ t=t.replace(/^(?:(?:oi|ei|ol[áa]|[oô])\s+)?(?:alivi|alive|alívi|alívio|alivio|alvi|aliv|ali\s+vi)(?=[,!:;\s]|$)[,!:;\s]*/iu,'');
+ t=t.replace(/^(?:ali|vi)[,!:\s]+(?=(?:me\s+)?(?:avise|avisa|avisar|lembre|lembra|lembrar|notifique|notifica|notificar)\b)/iu,'');
  return t.trim();
 }
+function reminderRequestText(q){
+ let t=reminderCleanVoiceLead(q);
+ for(let i=0;i<5;i++){
+  const next=t.replace(/^(?:(?:por favor|por gentileza)[,\s]+|(?:eu\s+)?(?:gostaria de|preciso de|quero|gostaria|preciso)\s+(?:que\s+)?|(?:voc[êe]\s+)?(?:pode|poderia|consegue)\s+|voc[êe]\s+)/iu,'').trim();
+  if(next===t)break;t=next;
+ }
+ return t;
+}
+function reminderHasTime(t){
+ return /\b(?:daqui(?:\s+a)?\s+\S+\s+(?:minut\w*|min\b|horas?|dias?)|em\s+\S+\s+(?:minut\w*|horas?|dias?)|hoje|amanha|todos os dias|todo dia|diariamente|as\s+\d{1,2}|\d{1,2}[:h]\d{0,2}|\d{1,2}\s+horas?)\b/.test(agendaNorm(t));
+}
 function isReminderIntent(q){
- const t=agendaNorm(reminderCleanVoiceLead(q)).replace(/^(?:o|a)\s+/,'').trim();
+ const t=agendaNorm(reminderRequestText(q));
  if(/^(?:liste|mostre|consulte)\s+(?:meus\s+)?lembretes\b/.test(t))return true;
  if(/^(?:cancele|cancelar|reagende|remarque)\s+(?:o\s+)?lembrete\b/.test(t))return true;
- if(/^(?:me\s+(?:avise|avisa|avisar|lembre|lembra|lembrar|notifique|notifica|notificar)|(?:avise|avisa|lembre|lembra|notifique|notifica)(?:-me)?|(?:crie|cadastre|agende)\s+(?:um\s+)?lembrete)\b/.test(t))return true;
- if(/^(?:agenda|agende|agendar|marque|programa|programe|programar)\b/.test(t)&&/\b(?:avis\w*|lembr\w*|notific\w*|lembrete)\b/.test(t))return true;
- if(/^(?:quero|preciso|pode|por favor|gostaria|voce|você)\b/.test(t)&&/\b(?:avis\w*|lembr\w*|notific\w*)\b/.test(t))return true;
+ // Não confundir uma memória expressa ou uma pergunta com um aviso.
+ if(/^(?:memorize|memorizar|memoriza|(?:guarde|guardar|guarda|salve|salvar|salva|anote|anotar|anota|registre|registrar)\b.*\bmemoria\b)/.test(t))return false;
+ if(/^(?:nao me (?:deixe esquecer|deixar esquecer)|(?:me\s+)?(?:mande|manda|mandar|envie|envia|enviar|dispare|disparar|receber)\s+(?:(?:um|uma)\s+)?(?:aviso|lembrete|notificacao)|(?:crie|cadastre|agende|marque|programe|programar|coloque)\s+(?:(?:um|uma)\s+)?(?:lembrete|aviso|notificacao))\b/.test(t))return true;
+ if(/^(?:me\s+)(?:avise|avisa|avisar|lembre|lembra|lembrar|recorde|recordar|notifique|notifica|notificar)\b/.test(t))return true;
+ if(/^(?:avise|avisa|avisar|notifique|notifica|notificar|recorde|recordar)(?:-me)?\b/.test(t))return true;
+ if(/^(?:lembre|lembra|lembrar)(?:-me|\s+me)\b/.test(t))return true;
+ // “Lembre-se de que...” sem horário continua sendo memória.
+ if(/^(?:lembre|lembra|lembrar)(?:[- ]se)?\b/.test(t))return reminderHasTime(t);
+ if(/^(?:agenda|agende|agendar|marque|programa|programe|programar)\b/.test(t)&&/\b(?:me avise|me avisar|me lembre|me lembrar|lembrete|notificacao|aviso)\b/.test(t))return true;
  return false;
 }
 function reminderDay(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function reminderClock(d){return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
 function cleanReminder(t){
- let s=String(t||'').trim();
+ let s=reminderRequestText(t);
  for(let i=0;i<8;i++){
-  const next=s.replace(/^(?:alivi[,!:]?\s*|(?:eu\s+)?(?:quero|gostaria|preciso|pode|por favor)\s+(?:que\s+)?|(?:você|voce)\s+|(?:o\s+)?(?:agenda|agende|agendar|marque|programa|programe|programar)\s+|(?:para|pra)\s+(?:mim|você|voce|me)\s+|(?:me\s+)?(?:avise|avisa|avisar|lembre|lembra|lembrar|notifique|notifica|notificar)(?:-me)?\s+|(?:crie|cadastre|agende)\s+(?:um\s+)?lembrete\s+|(?:um\s+)?lembrete\s+|(?:de|para|que|sobre)\s+)/iu,'').trim();
+  const next=s.replace(/^(?:(?:n[aã]o\s+me\s+deix[ea](?:r)?\s+esquecer)\s+|(?:me\s+)?(?:mande|manda|mandar|envie|envia|enviar|dispare|disparar|receber)\s+(?:(?:um|uma)\s+)?(?:aviso|lembrete|notifica[cç][aã]o)\s+|(?:crie|cadastre|agende|marque|programe|programar|coloque)\s+(?:(?:um|uma)\s+)?(?:lembrete|aviso|notifica[cç][aã]o)\s+|(?:o\s+)?(?:agenda|agende|agendar|marque|programa|programe|programar)\s+|(?:para|pra)\s+(?:mim|voc[êe]|me)\s+|(?:me\s+)?(?:avise|avisa|avisar|lembre|lembra|lembrar|recorde|recordar|notifique|notifica|notificar)(?:-me|[- ]se|\s+me)?\s+|(?:(?:um|uma)\s+)?(?:lembrete|aviso|notifica[cç][aã]o)\s+|(?:de|para|pra|que|sobre)\s+)/iu,'').trim();
   if(next===s)break;s=next;
  }
- return s.replace(/^[\s:,-]+|[\s.,!?-]+$/g,'').replace(/\s+/g,' ').trim();
+ return s.replace(/\s*[,;]?\s*(?:por favor|por gentileza)\s*[.!?]*$/iu,'').replace(/^[\s:,-]+|[\s.,!?-]+$/g,'').replace(/\s+/g,' ').trim();
 }
 function reminderTime(text,now=new Date()){
  let rest=String(text||'').trim();
  const daily=/\b(?:todos os dias|diariamente|todo dia)\b/iu.test(rest);
  rest=rest.replace(/\b(?:todos os dias|diariamente|todo dia)\b/iu,' ').trim();
  // Aceita minutos numéricos ou falados: daqui um minuto, daqui a dois, em 3 minutos.
- const rel=rest.match(/\b(?:daqui(?:\s+a)?|em)\s+(\d{1,5}|[a-zà-ÿ]+)\s+(minutos?|minutinhos?|mins?|horas?|h)\b/iu);
+ const rel=rest.match(/\b(?:daqui(?:\s+a)?|em)\s+(\d{1,5}|[a-zà-ÿ]+)\s+(minutos?|minutinhos?|mins?|horas?|h|dias?)\b/iu);
  if(rel){
   if(daily)return {error:'Para lembrete diário, informe um horário fixo.'};
   const numbers={um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,treze:13,quatorze:14,catorze:14,quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60};
   const spoken=agendaNorm(rel[1]);
   const n=/^\d+$/.test(spoken)?Number(spoken):numbers[spoken];
-  const multiplier=/^h(?:oras?)?$/iu.test(rel[2])?3600000:60000;
+  const multiplier=/^dias?$/iu.test(rel[2])?86400000:/^h(?:oras?)?$/iu.test(rel[2])?3600000:60000;
   if(!Number.isInteger(n)||n<1||n*multiplier>7*24*3600000)return {error:'Não agendei: informe um intervalo de 1 minuto a 7 dias.'};
   // A agenda armazena HH:mm: nunca marcar antes do intervalo pedido.
   const due=new Date(Math.ceil((now.getTime()+n*multiplier)/60000)*60000);
   let title=cleanReminder(rest.replace(rel[0],' '));
   if(/^(?:me\s+)?(?:avise|avisa|avisar|lembre|lembra|lembrar|notifique|notifica|notificar)(?:-me)?$/iu.test(title))title='';
-  return {date:reminderDay(due),time:reminderClock(due),title:title||'Lembrete',daily:false};
+  if(!title||/^(?:(?:me\s+)?(?:mande|envie|avise|lembre|recorde|notifique)(?:-me)?|(?:me\s+)?(?:mande|envie)\s+(?:um|uma)\s+(?:aviso|lembrete|notifica[cç][aã]o))$/iu.test(title))return {error:'Não agendei: informe também o assunto do lembrete.'};
+  return {date:reminderDay(due),time:reminderClock(due),title,daily:false};
  }
  // Horários falados: “às 5 horas da tarde”, “às 17h”, “8h30”, “amanhã às 9”.
  const dateMatch=rest.match(/(?:^|\s)(hoje|amanh[ãa]|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?)(?=\s|[.,!?;:]|$)/iu);
@@ -1292,7 +1312,7 @@ async function confirmReminderRemote(task){
  }catch(e){return false}
 }
 async function reminderCommand(q){
- const t=reminderCleanVoiceLead(q).replace(/[.!?]+$/,'');let m;
+ const t=reminderRequestText(q).replace(/[.!?]+$/,'');let m;
  if(/^(?:liste|mostre|consulte)\s+(?:meus\s+)?lembretes$/iu.test(t)){
   await syncManagement();
   const rows=agenda.filter(x=>x.reminder&&!x.done);
