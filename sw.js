@@ -1,5 +1,5 @@
-const CACHE='alivi-homologacao-v3.11.7';
-const FILES=['./','./index.html','./app.js','./app.js?v=3.11.7','./icon.svg','./logo-mark.png','./alivi-icon-192-r2.png','./alivi-icon-512-r2.png','./alivi-icon-maskable-512-r2.png','./alivi-apple-touch-180-r2.png','./badge-96.png','./manifest.webmanifest','./version.json','./alivi-avatar.webp'];
+const CACHE='alivi-homologacao-v3.11.8';
+const FILES=['./','./index.html','./app.js','./app.js?v=3.11.8','./icon.svg','./logo-mark.png','./alivi-icon-192-r2.png','./alivi-icon-512-r2.png','./alivi-icon-maskable-512-r2.png','./alivi-apple-touch-180-r2.png','./badge-96.png','./manifest.webmanifest','./version.json','./alivi-avatar.webp','./alivi-reports.js','./alivi-reports.js?v=3.11.8'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('alivi-homologacao-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('message',e=>{if(e.data?.type==='SKIP_WAITING')self.skipWaiting()});
@@ -19,7 +19,7 @@ firebase.initializeApp({
 });
 firebase.messaging().onBackgroundMessage(payload=>{
  const data=payload.data||{};
- const title='ALIVI • Novo aviso';
+ const title='ALIVI TESTE • Novo aviso';
  const body='Abra sua ALIVI para conferir.';
  return self.registration.showNotification(title,{
   body, tag:String(data.tag||'alivi-fcm'),icon:'./alivi-icon-192-r2.png',badge:'./badge-96.png',

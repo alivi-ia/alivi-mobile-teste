@@ -1,12 +1,12 @@
 'use strict';
-const VERSION='3.11.7',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.8',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
 try{notes=JSON.parse(localStorage.getItem(KEY+':'+uid)||'[]');if(!Array.isArray(notes))notes=[]}catch{notes=[]}
 function render(){const target=$('notes');target.replaceChildren();if(!notes.length){const e=document.createElement('div');e.className='empty';e.textContent='Nenhuma nota ainda.';target.append(e)}notes.forEach((n,i)=>{const d=document.createElement('div');d.className='item';const b=document.createElement('b');b.textContent=n.title;const t=document.createElement('p');t.textContent=n.content;const s=document.createElement('small');s.textContent=n.date;const del=document.createElement('button');del.className='secondary';del.textContent='Excluir';del.onclick=()=>{if(confirm('Excluir esta nota?')){notes.splice(i,1);persist()}};d.append(b,t,s,del);target.append(d)})}
 function persist(){localStorage.setItem(KEY+':'+uid,JSON.stringify(notes));render()}
-function go(page){if(page!=='home'&&voiceModeOn)setVoiceMode(false);document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+page));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===page));$('menu').hidden=true;$('dots').setAttribute('aria-expanded','false');if(page==='home')scrollLatest();if(page==='projects')renderProjects();if(page==='agenda')renderAgenda();if(page==='finance'||page==='business')renderLedger();if(page==='alerts'){renderAlerts();void loadCommunications(true);}if(page==='feedback')loadFeedbackMine();if(page==='daily'){aliviRenderDaily();void aliviRefreshDaily();}}
+function go(page){if(page!=='home'&&voiceModeOn)setVoiceMode(false);document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+page));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===page));$('menu').hidden=true;$('dots').setAttribute('aria-expanded','false');if(page==='home')scrollLatest();if(page==='projects')renderProjects();if(page==='agenda')renderAgenda();if(page==='finance'||page==='business')renderLedger();if(page==='alerts'){renderAlerts();void loadCommunications(true);}if(page==='feedback')loadFeedbackMine();if(page==='daily'){aliviRenderDaily();void aliviRefreshDaily();}if(page==='reports')aliviOpenReports();}
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.go)));
 $('alert-badge').onclick=()=>go('alerts');
 $('dots').onclick=()=>{const m=$('menu');m.hidden=!m.hidden;$('dots').setAttribute('aria-expanded',String(!m.hidden))};document.addEventListener('click',e=>{if(!e.target.closest('.menu-wrap')){$('menu').hidden=true;$('dots').setAttribute('aria-expanded','false')}});
@@ -309,7 +309,7 @@ function scheduleVoiceResume(delay=550){
  },delay);
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&voiceModeOn)setVoiceMode(false)});
-function chatRender(force=true){const target=$('chat-log');const oldTop=target.scrollTop,nearBottom=target.scrollHeight-target.clientHeight-oldTop<70;const visible=visibleMessages();target.replaceChildren();visible.slice(-100).forEach(m=>{const d=document.createElement('div');d.className='bubble '+(m.role==='user'?'user':'alivi');const name=document.createElement('small');name.textContent=m.role==='user'?'VOCÊ':'ALIVI';d.append(name,document.createTextNode(m.text));target.append(d)});document.querySelector('.welcome').hidden=visible.length>0;if(force||nearBottom)scrollLatest();else target.scrollTop=oldTop}
+function chatRender(force=true){const target=$('chat-log');const oldTop=target.scrollTop,nearBottom=target.scrollHeight-target.clientHeight-oldTop<70;const visible=visibleMessages();target.replaceChildren();visible.slice(-100).forEach(m=>{const d=document.createElement('div');d.className='bubble '+(m.role==='user'?'user':'alivi');const name=document.createElement('small');name.textContent=m.role==='user'?'VOCÊ':'ALIVI';d.append(name);if(m.role==='assistant'&&AliviReports.render(m.text,d)){d.classList.add('report-bubble');}else d.append(document.createTextNode(m.text));target.append(d)});document.querySelector('.welcome').hidden=visible.length>0;if(force||nearBottom)scrollLatest();else target.scrollTop=oldTop}
 function chatSave(force=true){try{localStorage.setItem(CHATKEY+':'+uid,JSON.stringify(messages.slice(-100)))}catch(e){$('chat-notice').textContent='Não foi possível salvar histórico: '+e.message}chatRender(force);renderDesktopSidebar()}
 let audio=null,objectUrl=null,playbackEpoch=0;
 function stopAudio(){playbackEpoch++;if(audio){audio.pause();audio.src='';audio=null}if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null}if('speechSynthesis'in window)speechSynthesis.cancel()}
@@ -491,7 +491,7 @@ async function authRequest(path,body,token){const r=await fetch(SB+'/auth/v1/'+p
 function saveSession(d){if(!d?.access_token||!d?.refresh_token)throw Error('Sessão inválida');session={...d,expires_at:d.expires_at||Math.floor(Date.now()/1000)+Number(d.expires_in||3600)};localStorage.setItem(SESSION,JSON.stringify(session))}
 async function getToken(){if(!session)return '';if(Number(session.expires_at||0)<Date.now()/1000+90){if(!refreshing)refreshing=(async()=>{const g=generation;try{const d=await authRequest('token?grant_type=refresh_token',{refresh_token:session.refresh_token});if(g!==generation)return '';saveSession(d);return d.access_token}catch(e){if(g===generation&&[400,401,403].includes(e.status))lock();throw e}finally{refreshing=null}})();return refreshing}return session.access_token}
 function readList(key){try{const v=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(v)?v:[]}catch{return []}}
-function lock(){if($('push-onboarding')?.open)$('push-onboarding').close();pushStatus('Serviço remoto ainda não verificado.');$('daily-summary').textContent='';invalidateMemoryCache();$('last-response-time').textContent='Nenhuma medição nesta sessão.';resetCommunications();aliviClearImage();setVoiceMode(false);generation++;noticeFilter='all';$('alerts-list').replaceChildren();$('notice-status').textContent='';$('memory-list').replaceChildren();$('memory-status').textContent='';$('memory-only').checked=false;session=null;uid='';resetManagement();resetAgenda();projects=[];associations=Object.create(null);activeProject='';clearSuggestion();$('suggest-memory').checked=false;localStorage.removeItem(SESSION);notes=[];messages=[];lastReply='';stopAudio();$('message').value='';$('title').value='';$('content').value='';$('feedback-list').replaceChildren();$('feedback-body').value='';aliviPrivacyReset();aliviProfile={userId:'',email:'',name:'',pronunciation:'',avatar:''};aliviProfileDraftAvatar='';if($('alivi-profile-dialog').open)$('alivi-profile-dialog').close();aliviRenderAccountProfile();$('main-app').hidden=true;$('auth-screen').hidden=false;$('auth-status').textContent='Entre na sua conta.';render();chatRender()}
+function lock(){if($('report-preview'))$('report-preview').replaceChildren();if($('push-onboarding')?.open)$('push-onboarding').close();pushStatus('Serviço remoto ainda não verificado.');$('daily-summary').textContent='';invalidateMemoryCache();$('last-response-time').textContent='Nenhuma medição nesta sessão.';resetCommunications();aliviClearImage();setVoiceMode(false);generation++;noticeFilter='all';$('alerts-list').replaceChildren();$('notice-status').textContent='';$('memory-list').replaceChildren();$('memory-status').textContent='';$('memory-only').checked=false;session=null;uid='';resetManagement();resetAgenda();projects=[];associations=Object.create(null);activeProject='';clearSuggestion();$('suggest-memory').checked=false;localStorage.removeItem(SESSION);notes=[];messages=[];lastReply='';stopAudio();$('message').value='';$('title').value='';$('content').value='';$('feedback-list').replaceChildren();$('feedback-body').value='';aliviPrivacyReset();aliviProfile={userId:'',email:'',name:'',pronunciation:'',avatar:''};aliviProfileDraftAvatar='';if($('alivi-profile-dialog').open)$('alivi-profile-dialog').close();aliviRenderAccountProfile();$('main-app').hidden=true;$('auth-screen').hidden=false;$('auth-status').textContent='Entre na sua conta.';render();chatRender()}
 async function enter(){const token=await getToken();if(!token)throw Error('Entre na sua conta');const u=await authRequest('user',null,token);if(!u.id||!u.email_confirmed_at)throw Error('Confirme seu e-mail antes de entrar.');invalidateMemoryCache();uid=u.id;aliviPrivacyReset();aliviLoadAccountProfile(u);loadAgenda();loadManagement();loadProjects();notes=readList(KEY+':'+uid);messages=readList(CHATKEY+':'+uid);lastReply=[...visibleMessages()].reverse().find(m=>m.role==='assistant'&&!m.text.startsWith('Não consegui'))?.text||'';$('api-status').textContent='Conectado: '+u.email;$('email').value='';$('password').value='';$('auth-screen').hidden=true;$('main-app').hidden=false;$('chat-notice').textContent='ALIVI conectada. Pesquisa opcional.';render();chatRender();go('home');void loadCommunications(true);void aliviDailyPushCheck(true);await syncChat(true);syncManagement();renderAlerts();if(new URLSearchParams(location.search).get('page')==='alerts'){go('alerts');history.replaceState(null,'',location.pathname)}}
 async function login(signup){const email=$('email').value.trim(),password=$('password').value;if(!$('auth-form').reportValidity())return;aliviAuthBusy(true);try{$('auth-status').textContent='Aguarde...';const d=await authRequest(signup?'signup?redirect_to='+encodeURIComponent(new URL('./',location.href).href):'token?grant_type=password',{email,password});$('password').value='';if(signup&&!d.access_token){$('auth-status').textContent='Cadastro solicitado. Confirme o e-mail e depois entre com sua senha.';return}saveSession(d);await enter()}catch(e){$('auth-status').textContent=e.message}finally{aliviAuthBusy(false)}}
 $('auth-form').onsubmit=e=>{e.preventDefault();login(false)};$('signup').onclick=()=>login(true);
@@ -822,7 +822,7 @@ function aliviQuestionForAI(text){
 // 3.10.16 — A gestão só é consultada antes de comandos que podem usar seus dados.
 // Prefixos conservadores cobrem todos os interpretadores locais atuais.
 function aliviNeedsManagement(q){
- const t=agendaNorm(String(q||'').trim().replace(/^alivi[,!:]?\s*/iu,''));
+ const t=agendaNorm(reminderRequestText(q));
  return /^(?:agende|marque|cadastre|adicione|registre|concluir|conclua|conclui|reagende|remarque|liquide|abasteci|gastei|recebi|produzi|mostre|liste|consulte|exiba|qual e|quais sao)\b/.test(t);
 }
 // 3.11.0 — medição local da última resposta; sem telemetria ou envio de conteúdo.
@@ -875,7 +875,9 @@ async function aliviRefreshDaily(){const g=generation,who=uid;if(!who)return;con
 
 async function sendChat(){
  const attachedImage=aliviPendingImage;
- const q=$('message').value.trim()||(attachedImage?'Descreva esta imagem em português.':'');
+ const originalQuestion=$('message').value.trim()||(attachedImage?'Descreva esta imagem em português.':'');
+ const exception=attachedImage?{text:originalQuestion,silent:false}:aliviNoticeException(originalQuestion);
+ const q=exception.text;const reportSpec=!attachedImage?AliviReports.intent(q,localDay()):null;
  if(!q||!uid)return;
  if(busy){$('chat-notice').textContent='Ainda estou processando uma mensagem. Seu texto foi mantido.';return;}
  if(!attachedImage&&/^(?:alivi[,!\s]+)?(?:quero|gostaria de|preciso|pode|abra|abrir|vou)?\s*(?:enviar|mandar|registrar|fazer|abrir)?\s*(?:um|uma)?\s*(?:feedback|sugest[aã]o|reclama[cç][aã]o|relat[oa]r? problema)(?:\s+(?:para|à|a)\s+(?:equipe|alivi))?[.!?]?$/iu.test(q)){
@@ -891,11 +893,11 @@ async function sendChat(){
  const started=performance.now();
  let aiStarted=null,aiEnded=null,saveStarted=null;
  const g=generation;
- const isDaily=!attachedImage&&aliviDailyIntent(q);
+ const isDaily=!attachedImage&&!reportSpec&&aliviDailyIntent(q);
  const noReminder=!attachedImage&&/^(?:nao|nunca)\s+(?:me\s+)?(?:avise|avisa|lembre|lembra|notifique|notifica|envie (?:um |uma )?(?:aviso|lembrete|notificacao))\b/.test(agendaNorm(reminderRequestText(q)));
- const isReminder=!attachedImage&&!isDaily&&!noReminder&&isReminderIntent(q);
- const nameChange=(!attachedImage&&!isDaily&&!isReminder)?aliviNameCommand(q):null;
- const memoryChange=(!attachedImage&&!isDaily&&!isReminder&&!nameChange)?aliviMemoryCorrection(q):null;
+ const isReminder=!attachedImage&&!reportSpec&&!isDaily&&!noReminder&&isReminderIntent(q);
+ const nameChange=(!attachedImage&&!reportSpec&&!isDaily&&!isReminder)?aliviNameCommand(q):null;
+ const memoryChange=(!attachedImage&&!reportSpec&&!isDaily&&!isReminder&&!nameChange)?aliviMemoryCorrection(q):null;
  $('send').disabled=true;$('chat-notice').textContent=attachedImage?'Analisando a imagem com segurança...':isReminder?'Conferindo lembrete e sincronização...':'Consultando ALIVI...';
  let questionRecorded=false;
  try{
@@ -916,21 +918,26 @@ async function sendChat(){
   if(g!==generation)return;
   const history=($('memory-only').checked?[]:visibleMessages().slice(-20)).map(m=>({role:m.role,text:m.text.slice(0,1500)}));
   // Comandos explícitos e lembretes não precisam baixar a memória duas vezes.
-  const fact=(noReminder||isReminder||attachedImage||nameChange||memoryChange)?'':memoryFact(q);
+  let fact=(reportSpec||noReminder||isReminder||attachedImage||nameChange||memoryChange)?'':memoryFact(reminderCleanVoiceLead(q));
+  if(!fact&&!reportSpec&&!noReminder&&!isReminder&&!attachedImage&&!nameChange&&!memoryChange&&/^(?:guarde|salve|registre|memorize|anote) (?:isso|essa informacao|esse detalhe)(?: (?:na|em) (?:minha |sua )?memoria)?[.!?]*$/.test(agendaNorm(reminderRequestText(q)))){const prev=[...visibleMessages()].reverse().find(m=>m.role==='user');if(prev&&prev.text.length<=1000&&!isReminderIntent(prev.text)&&!aliviNeedsManagement(prev.text)&&!AliviReports.intent(prev.text,localDay())){if(confirm('Salvar esta mensagem anterior na memória?\n\n'+prev.text))fact=prev.text;}}
   const listMemory=!isReminder&&!attachedImage&&!fact&&!nameChange&&!memoryChange&&/\b(?:mostre|liste|exiba|consulte|quais)\b[\s\S]*\bmem[oó]rias?\b[\s\S]*\b(?:salvas?|permanentes?)\b/iu.test(q);
   let memory=[];
   // Pré-leitura paralela; a rejeição é tratada mesmo se uma ação local responder.
-  const memoryJob=(!isDaily&&!isReminder&&!attachedImage&&!fact&&!listMemory&&!nameChange&&!memoryChange)?readChatMemories().then(rows=>({rows}),error=>({error})):null;
+  const memoryJob=(!reportSpec&&!isDaily&&!isReminder&&!attachedImage&&!fact&&!listMemory&&!nameChange&&!memoryChange)?readChatMemories().then(rows=>({rows}),error=>({error})):null;
   if(g!==generation)return;
-  const user=stamp({role:'user',text:attachedImage?'[Imagem analisada; arquivo não armazenado]\n'+q:q});
+  const user=stamp({role:'user',text:attachedImage?'[Imagem analisada; arquivo não armazenado]\n'+originalQuestion:originalQuestion});
   try{
-   await db('chat_messages','POST','on_conflict=id',{id:user.id,role:user.role,content:q,created_at:user.created_at});
+   await db('chat_messages','POST','on_conflict=id',{id:user.id,role:user.role,content:originalQuestion,created_at:user.created_at});
   }catch(e){if(!isReminder)throw e;}
   if(g!==generation)return;
-  if($('message').value.trim()===q)$('message').value='';
+  if($('message').value.trim()===originalQuestion)$('message').value='';
   associate(user,project);messages.push(user);maybeTitleNewChat(project,q);chatSave();questionRecorded=true;
-  let memoryStatus='',directReply=imageAnswer?.reply||'';
-  if(isDaily){
+  let memoryStatus='',directReply=imageAnswer?.reply||'',receipt='',pdfText='';
+  if(reportSpec){
+   if(reportSpec.error)directReply=reportSpec.error;
+   else if(reportSpec.previous){const last=[...visibleMessages()].reverse().find(m=>m.role==='assistant'&&AliviReports.parse(m.text));if(last){directReply=last.text;pdfText=last.text;receipt='Relatório';}else directReply='Solicite primeiro um relatório de fluxo de caixa, despesas ou estoque e depois peça para gerar em PDF.';}
+   else{await syncManagement();if(g!==generation)return;directReply=AliviReports.build(reportSpec,ledger,$('management-sync').textContent);if(reportSpec.pdf)pdfText=directReply;receipt='Relatório';}
+  }else if(isDaily){
    await syncManagement();
    if(g!==generation)return;
    directReply=aliviDailyText();
@@ -940,7 +947,7 @@ async function sendChat(){
   }else if(isReminder){
    await syncManagement();
    if(g!==generation)return;
-   directReply=await reminderCommand(q);
+   if(exception.silent&&!/^(?:liste|mostre|consulte|cancele|cancelar|reagende|remarque)\b/.test(agendaNorm(reminderRequestText(q)))){const v=reminderTime(reminderRequestText(q));if(v.error)directReply=v.error;else{const task={id:crypto.randomUUID(),title:v.title,date:v.date,time:v.time,done:false,reminder:false,silentReminder:true,notify:false,daily:v.daily};if(!validTask(task))directReply='Confira assunto, data e hora.';else if(agenda.some(x=>!x.done&&x.date===task.date&&x.time===task.time&&agendaNorm(x.title)===agendaNorm(task.title)))directReply='Já existe um registro igual. Não alterei o aviso existente.';else if(saveAgenda([...agenda,task])){await syncManagement();directReply='Registro silencioso salvo na agenda: '+task.title+' — '+agendaDateLabel(task.date)+' às '+task.time+'. Sem agendamento de lembrete remoto; '+(pending['agenda:'+task.id]?'sincronização pendente.':'sincronizado.');}else directReply='Não consegui salvar o registro.';}}else if(exception.silent){directReply='Para alterar um lembrete existente sem aviso, cancele-o pelo título e crie um novo registro silencioso. Não alterei o lembrete.';}else{directReply=await reminderCommand(q);if(/^Lembrete salvo e confirmado no banco:/u.test(directReply||''))receipt='Lembrete';}
    if(!directReply)directReply='Não consegui entender o pedido de lembrete. Diga: “Me avise de beber água daqui a 5 minutos”.';
   }else if(nameChange){
    try{directReply=await aliviSaveNameCommand(nameChange,g,uid,token);}catch(e){directReply='Não foi possível confirmar o nome: '+e.message;}
@@ -949,28 +956,34 @@ async function sendChat(){
   }else if(!fact&&!attachedImage&&!listMemory&&aliviNeedsManagement(q)){
    await syncManagement();
    if(g!==generation)return;
-   directReply=extendedManagement(q)||managementCommand(naturalCommand(q))||agendaCommand(q);
+   const beforeIds=new Set(agenda.map(x=>x.id));
+   if(exception.silent&&/^(?:reagende|remarque|liquide)\b/.test(agendaNorm(reminderCleanVoiceLead(q))))directReply='Para alterar avisos existentes, use o controle individual da agenda. Nenhum registro foi alterado.';
+   else{aliviSilentWrite=exception.silent;try{directReply=extendedManagement(reminderRequestText(q))||managementCommand(naturalCommand(reminderRequestText(q)))||agendaCommand(reminderRequestText(q));}finally{aliviSilentWrite=false;}}
    if(directReply&&/^(?:registrado|compromisso atualizado|tarefa concluída|lançamento atualizado|conta registrada|conta liquidada)/iu.test(directReply)){
     await syncManagement();
     if(g!==generation)return;
     directReply=directReply.replace('Registrado neste aparelho:','Registrado:').replace('Registrado na agenda:','Registrado:').replace(' Sincronização pendente até confirmação no painel de alertas.','');
     if(Object.keys(pending).length)directReply+=' (Envio pendente; confira em Alertas.)';
+    else receipt=agenda.some(x=>!beforeIds.has(x.id))||/compromisso|tarefa/u.test(directReply.toLowerCase())?'Agenda':/estoque|produzi/iu.test(q)?'Estoque':'Financeiro';
+    if(exception.silent)directReply+=' Confirmação externa dispensada para este registro; avisos do servidor para vencimentos ainda dependem da integração.';
    }
   }
   if(fact){
-   try{memoryStatus=await storeMemory(fact,g);directReply=memoryStatus+' Informação: '+fact;}
+   try{memoryStatus=await storeMemory(fact,g);directReply=memoryStatus+' Informação: '+fact;if(/^Memória salva/u.test(memoryStatus))receipt='Memória';}
    catch(e){memoryStatus='Memória não salva: '+e.message;directReply=memoryStatus;}
   }else if(!directReply&&listMemory){
    const rows=await readMemories(10000);
    directReply=rows.length?'Memórias salvas ('+rows.length+'):\n'+rows.map((r,i)=>(i+1)+'. '+r.memory_value).join('\n'):'Nenhuma memória salva.';
   }
   if(g!==generation)return;
+  if(receipt&&exception.silent&&!reportSpec)directReply+=' Sem notificação de confirmação externa, conforme solicitado.';
   $('memory-status').textContent=memoryStatus;
   let data;
   if(directReply)data={reply:directReply,searched:false};
   else{
    if(memoryJob){const result=await memoryJob;if(g!==generation)return;if(result.error)throw result.error;memory=result.rows;}
-   const uniqueMemory=contextualMemories(memory,q,history);
+   const memoryQuery=/^(?:e (?:isso|aquilo|sobre|quanto|como|qual)|e depois|e agora|sobre isso|e ele|e ela|e o restante)\b/i.test(agendaNorm(q))?q+' '+history.filter(m=>m.role==='user').slice(-2).map(m=>m.text).join(' '):q;
+   const uniqueMemory=contextualMemories(memory,memoryQuery,history);
    aiStarted=performance.now();
    const r=await fetch(getBase()+'/chat',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({message:aliviQuestionForAI(q),search:$('search-web').checked,auto_search:true,history,memory:aliviIdentityMemory(uniqueMemory,aliviProfile,uid)})});
    data=await r.json().catch(()=>({}));
@@ -986,17 +999,19 @@ async function sendChat(){
   if(g!==generation)return;
   associate(answer,project);messages.push(answer);lastReply=answer.text;chatSave();
   if(attachedImage&&aliviPendingImage===attachedImage)aliviClearImage();
+  let pdfError='';if(pdfText){try{AliviReports.download(pdfText);}catch(e){pdfError=' PDF não gerado: '+e.message;}}
+  if(receipt&&!exception.silent)void aliviReceipt(receipt,answer.id,g);
   $('chat-notice').textContent=answerSynced?(data.searched?'Pesquisa realizada.':'Resposta concluída.'):'Resposta exibida; histórico ainda não sincronizado.';
   const elapsed=((performance.now()-started)/1000).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' s';
   $('last-response-time').textContent='Última resposta: '+elapsed+' (sem áudio). '+aliviTimingText(started,aiStarted,aiEnded,saveStarted,performance.now());
-  $('chat-notice').textContent+=' • '+elapsed;
+  $('chat-notice').textContent+=' • '+elapsed+pdfError;
   if(voiceModeOn)void say(answer.text,false);
   if(!directReply)suggestPreference(q,memory);
  }catch(e){
   if(g===generation){
    $('chat-notice').textContent='Falha: '+e.message+' Confira a conexão e tente novamente.';
     if(attachedImage&&aliviPendingImage===attachedImage)$('alivi-image-label').textContent=attachedImage.name+' • Falha: '+e.message;
-   if(!questionRecorded&&!$('message').value.trim())$('message').value=q;
+   if(!questionRecorded&&!$('message').value.trim())$('message').value=originalQuestion;
    if(voiceModeOn)voicePause('Houve uma falha. Confira a mensagem na tela e toque em Retomar para continuar.');
   }
  }finally{
@@ -1124,7 +1139,7 @@ function validDay(v){if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))retu
 function validTask(t){return t&&typeof t.id==='string'&&t.id.length<=100&&typeof t.title==='string'&&t.title.trim().length>0&&t.title.length<=160&&validDay(t.date)&&typeof t.time==='string'&&(!t.time||/^([01]\d|2[0-3]):[0-5]\d$/.test(t.time))&&typeof t.done==='boolean'}
 function resetAgenda(){agenda=[];agendaEditing='';$('agenda-form').reset();$('agenda-filter').value='pending';$('agenda-list').replaceChildren();$('agenda-summary').textContent='';$('agenda-save').textContent='Adicionar';$('agenda-cancel').hidden=true}
 function loadAgenda(){resetAgenda();agenda=readList(AGENDAKEY+':'+uid).filter(validTask);$('agenda-date').value=localDay()}
-function saveAgenda(next){if(!uid)return false;const previous=agenda,oldQueue={...pending};try{agenda=next;queueChanges('agenda',previous,next)}catch(e){agenda=previous;pending=oldQueue;alert('Não foi possível salvar a agenda: '+e.message);return false}try{localStorage.setItem(AGENDAKEY+':'+uid,JSON.stringify(next))}catch{}renderAgenda();renderAlerts();return true}
+function saveAgenda(next){if(!uid)return false;if(aliviSilentWrite)next=next.map(x=>agenda.some(y=>y.id===x.id)?x:{...x,notify:false});const previous=agenda,oldQueue={...pending};try{agenda=next;queueChanges('agenda',previous,next)}catch(e){agenda=previous;pending=oldQueue;alert('Não foi possível salvar a agenda: '+e.message);return false}try{localStorage.setItem(AGENDAKEY+':'+uid,JSON.stringify(next))}catch{}renderAgenda();renderAlerts();return true}
 function cancelAgendaEdit(){agendaEditing='';$('agenda-form').reset();$('agenda-date').value=localDay();$('agenda-save').textContent='Adicionar';$('agenda-cancel').hidden=true}
 function renderAgenda(){const list=$('agenda-list');list.replaceChildren();if(!uid)return;const today=localDay();const pending=agenda.filter(t=>!t.done);$('agenda-summary').textContent='Hoje: '+pending.filter(t=>t.date===today).length+' • Atrasadas: '+pending.filter(t=>t.date<today).length+' • Pendentes: '+pending.length;const mode=$('agenda-filter').value;const rows=agenda.filter(t=>mode==='all'||(mode==='done'?t.done:!t.done)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));if(!rows.length)list.textContent='Nenhum registro nesta seleção.';for(const t of rows){const row=document.createElement('div');row.className='item';const heading=document.createElement('b');heading.textContent=t.title;const date=document.createElement('p');date.textContent=t.date.split('-').reverse().join('/')+(t.time?' às '+t.time:'')+(t.done?' — Concluída':t.date<today?' — Atrasada':'');row.append(heading,date);for(const [label,action] of [[t.done?'Reabrir':'Concluir',()=>saveAgenda(agenda.map(x=>x.id===t.id?{...x,done:!x.done}:x))],['Editar',()=>{agendaEditing=t.id;$('agenda-title').value=t.title;$('agenda-date').value=t.date;$('agenda-time').value=t.time;$('agenda-save').textContent='Salvar edição';$('agenda-cancel').hidden=false;$('agenda-title').focus()}],['Excluir',()=>{if(confirm('Excluir este registro da agenda?')&&saveAgenda(agenda.filter(x=>x.id!==t.id))&&agendaEditing===t.id)cancelAgendaEdit()}]]){const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=action;row.append(b)}list.append(row)}}
 $('agenda-form').onsubmit=e=>{e.preventDefault();if(!uid)return;const old=agenda.find(t=>t.id===agendaEditing);const t={...(old||{}),id:old?.id||crypto.randomUUID(),title:$('agenda-title').value.trim(),date:$('agenda-date').value,time:$('agenda-time').value,done:old?.done||false};if(!validTask(t)){alert('Confira título, data e horário.');return}if(saveAgenda(old?agenda.map(x=>x.id===old.id?t:x):[...agenda,t]))cancelAgendaEdit()};
@@ -1178,7 +1193,7 @@ function money(c){return (c/100).toLocaleString('pt-BR',{style:'currency',curren
 function kilos(g){return (g/1000).toLocaleString('pt-BR',{maximumFractionDigits:3})+' kg'}
 function summary(k){const rows=ledger[k];if(k==='stock'){const totals=new Map();for(const r of rows){const key=agendaNorm(r.title),old=totals.get(key)||{title:r.title,n:0};old.n+=(r.kind==='in'?1:-1)*r.amount;totals.set(key,old)}return totals.size?[...totals.values()].map(r=>r.title+': '+kilos(r.n)+(r.n<0?' (saldo negativo: conferir)':'')).join('\n'):'Nenhum movimento de estoque.'}const incoming=rows.filter(r=>r.kind==='income'&&r.status!=='pending').reduce((n,r)=>n+r.amount,0),out=rows.filter(r=>r.kind==='expense'&&r.status!=='pending').reduce((n,r)=>n+r.amount,0);return 'Receitas: '+money(incoming)+'\nDespesas: '+money(out)+'\nSaldo dos lançamentos: '+money(incoming-out)+'\nTodos os registros • não inclui saldo inicial não lançado.'}
 function renderLedger(){for(const k of ['finance','business','stock']){const list=$(k+'-list');list.replaceChildren();$(k+'-summary').textContent=summary(k);for(const r of [...ledger[k]].sort((a,b)=>b.date.localeCompare(a.date))){const item=document.createElement('div');item.className='item';const b=document.createElement('b');b.textContent=r.title;const p=document.createElement('p');p.textContent=agendaDateLabel(r.date)+' • '+(['income','in'].includes(r.kind)?'+':'−')+(k==='stock'?kilos(r.amount):money(r.amount));item.append(b,p);if(k!=='stock'){const info=document.createElement('small');info.textContent=(r.account||'Sem conta')+(r.status==='pending'?' • Pendente':' • Liquidado');item.append(info)}for(const [label,fn] of [['Editar',()=>{edits[k]=r.id;$(k+'-title').value=r.title;$(k+'-kind').value=r.kind;$(k+'-amount').value=r.amount/(k==='stock'?1000:100);$(k+'-date').value=r.date;if(k!=='stock'){$(k+'-account').value=r.account||'';$(k+'-status').value=r.status||'paid'}$(k+'-title').focus()}],['Excluir',()=>{if(confirm('Excluir este lançamento?')){saveLedger(k,ledger[k].filter(x=>x.id!==r.id));clearLedgerForm(k)}}]]){const btn=document.createElement('button');btn.className='secondary';btn.textContent=label;btn.onclick=fn;item.append(btn)}list.append(item)}}}
-function saveLedger(k,next){if(!uid)return false;const old=ledger[k];const oldQueue={...pending};try{ledger[k]=next;queueChanges(k,old,next);renderLedger();return true}catch(e){ledger[k]=old;pending=oldQueue;alert('Falha ao salvar: '+e.message);return false}}
+function saveLedger(k,next){if(!uid)return false;if(aliviSilentWrite)next=next.map(x=>ledger[k].some(y=>y.id===x.id)?x:{...x,notify:false});const old=ledger[k];const oldQueue={...pending};try{ledger[k]=next;queueChanges(k,old,next);renderLedger();return true}catch(e){ledger[k]=old;pending=oldQueue;alert('Falha ao salvar: '+e.message);return false}}
 function clearLedgerForm(k){delete edits[k];$(k+'-form').reset();$(k+'-date').value=localDay()}
 for(const k of ['finance','business','stock']){$(k+'-cancel').onclick=()=>clearLedgerForm(k);$(k+'-form').onsubmit=e=>{e.preventDefault();const previous=ledger[k].find(r=>r.id===edits[k]);const row={...previous,id:edits[k]||crypto.randomUUID(),kind:$(k+'-kind').value,title:$(k+'-title').value.trim(),amount:Math.round(Number($(k+'-amount').value)*(k==='stock'?1000:100)),date:$(k+'-date').value,...(k==='stock'?{}:{account:$(k+'-account').value.trim()||'Sem conta',status:$(k+'-status').value})};if(!validEntry(k,row)){alert('Confira os dados.');return}if(saveLedger(k,[...ledger[k].filter(r=>r.id!==row.id),row]))clearLedgerForm(k)}}
 function parseBRMoney(raw){const t=raw.trim();if(!/^(?:\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)$/.test(t))return NaN;const normalized=t.includes(',')?t.replace(/\./g,'').replace(',','.'): /^\d{1,3}(?:\.\d{3})+$/.test(t)?t.replace(/\./g,''):t;const [whole,frac='']=normalized.split('.');const cents=Number(whole)*100+Number(frac.padEnd(2,'0'));return Number.isSafeInteger(cents)?cents:NaN}
@@ -1188,9 +1203,9 @@ function managementCommand(q){const t=q.trim().replace(/^alivi[,!:]?\s*/iu,'');l
  else if((m=t.match(/^registre\s+(entrada|sa[íi]da)\s+de\s+estoque\s+de\s+(\d+(?:[.,]\d{1,3})?)\s*kg\s+de\s+(.+)$/iu))){k='stock';kind=m[1].toLowerCase()==='entrada'?'in':'out';amount=Math.round(Number(m[2].replace(',','.'))*1000);title=m[3]}
  else return /^registre\s+(?:despesa|receita|entrada|sa[íi]da)\b/iu.test(t)?'Não registrei: confira o formato do lançamento. Exemplo: Registre receita pessoal de R$ 1.000,00 em salário.':'';
  const v=agendaTimeDate(title);if(v.error||v.time)return 'Confira a data e descrição do lançamento.';const row={id:crypto.randomUUID(),kind,amount,title:v.title,date:v.date||localDay()};if(!validEntry(k,row))return 'Lançamento inválido. Confira descrição, data e valor.';if(ledger[k].some(r=>r.kind===kind&&r.amount===amount&&r.date===row.date&&agendaNorm(r.title)===agendaNorm(row.title)))return 'Já existe lançamento igual nesta data. Se for uma operação diferente, use o formulário do módulo para registrar.';return saveLedger(k,[...ledger[k],row])?'Registrado neste aparelho: '+row.title+' — '+(k==='stock'?kilos(amount):money(amount))+' — '+agendaDateLabel(row.date)+'. Sincronização pendente até confirmação no painel de alertas.':'Não consegui salvar o lançamento.'}
-function dueTasks(){const now=Date.now(),today=localDay();return agenda.filter(t=>!t.done&&!t.reminder&&(t.date<today||(!t.time?t.date===today:new Date(t.date+'T'+t.time).getTime()<=now+86400000))).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))}
+function dueTasks(){const now=Date.now(),today=localDay();return agenda.filter(t=>!t.done&&!t.reminder&&t.notify!==false&&(t.date<today||(!t.time?t.date===today:new Date(t.date+'T'+t.time).getTime()<=now+86400000))).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time))}
 function alertText(){const rows=dueTasks();const bills=['finance','business'].flatMap(k=>ledger[k].filter(r=>r.status==='pending'&&r.date<=agendaDay(1)).map(r=>r.title+' — '+money(r.amount)+' — '+agendaDateLabel(r.date)));if(bills.length)return 'Contas próximas ou vencidas:\n'+bills.join('\n')+(rows.length?'\nAgenda:\n'+rows.map(t=>t.title+' — '+agendaDateLabel(t.date)).join('\n'):'');return rows.length?'Alertas — vencidos, hoje sem horário ou próximas 24 horas:\n'+rows.map(t=>t.title+' — '+agendaDateLabel(t.date)+(t.time?' às '+t.time:'')).join('\n'):'Nenhum compromisso vencido ou próximo.'}
-function noticeRows(){const today=localDay();return [...communicationNoticeRows(),...reminderRows(),...dueTasks().map(t=>({key:'agenda:'+t.id+':'+t.date+':'+t.time,page:'agenda',category:'Agenda',title:t.title,detail:agendaDateLabel(t.date)+(t.time?' às '+t.time:''),urgent:t.date<=today})),...['finance','business'].flatMap(k=>ledger[k].filter(r=>r.status==='pending'&&r.date<=agendaDay(1)).map(r=>({key:k+':'+r.id+':'+r.date+':'+r.amount,page:k,category:k==='finance'?'Financeiro':'Negócios',title:(r.kind==='income'?'Receber: ':'Pagar: ')+r.title,detail:money(r.amount)+' • '+agendaDateLabel(r.date),urgent:r.date<=today})) )].sort((a,b)=>Number(b.urgent)-Number(a.urgent))}
+function noticeRows(){const today=localDay();return [...aliviReceiptRows(),...communicationNoticeRows(),...reminderRows(),...dueTasks().map(t=>({key:'agenda:'+t.id+':'+t.date+':'+t.time,page:'agenda',category:'Agenda',title:t.title,detail:agendaDateLabel(t.date)+(t.time?' às '+t.time:''),urgent:t.date<=today})),...['finance','business'].flatMap(k=>ledger[k].filter(r=>r.status==='pending'&&r.notify!==false&&r.date<=agendaDay(1)).map(r=>({key:k+':'+r.id+':'+r.date+':'+r.amount,page:k,category:k==='finance'?'Financeiro':'Negócios',title:(r.kind==='income'?'Receber: ':'Pagar: ')+r.title,detail:money(r.amount)+' • '+agendaDateLabel(r.date),urgent:r.date<=today})) )].sort((a,b)=>Number(b.urgent)-Number(a.urgent))}
 const noticeKey=()=> 'alivi-notice-v1:'+uid;
 let noticeFilter='all',noticeBusy=false;
 function noticePrefs(){try{return {...{auto:true,quiet:true,agenda:true,finance:true,business:true,seen:[],sent:[]},...JSON.parse(localStorage.getItem(noticeKey())||'{}')}}catch{return {auto:true,quiet:true,agenda:true,finance:true,business:true,seen:[],sent:[]}}}
@@ -1234,7 +1249,7 @@ function renderUpcomingReminders(){
 for(const k of ['all','priority','unseen'])$('notice-'+k).onclick=()=>{noticeFilter=k;renderAlerts()};
 for(const k of ['auto','quiet','agenda','finance','business'])$('notice-'+k).onchange=()=>{if(!uid)return;const p=noticePrefs();p[k]=$('notice-'+k).checked;try{storeNotice(p)}catch{alert('Não consegui salvar a configuração.')}if(k==='quiet')syncRemoteQuiet(p.quiet).catch(e=>pushStatus('Preferência remota não sincronizada: '+e.message));renderAlerts()};
 function noticePermission(){return typeof Notification!=='undefined'&&Notification.permission==='granted'}
-async function showSystemNotice(title,body,tag){if(!noticePermission()||!navigator.serviceWorker)throw Error('Autorize as notificações em um navegador compatível.');const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active)throw Error('Serviço de notificações ainda não disponível.');await reg.showNotification(title,{body,tag,icon:'./alivi-icon-192-r2.png',badge:'./badge-96.png',data:{page:'alerts'}})}
+async function showSystemNotice(title,body,tag){if(!noticePermission()||!navigator.serviceWorker)throw Error('Autorize as notificações em um navegador compatível.');const reg=await navigator.serviceWorker.getRegistration(new URL('./',location.href).href);if(!reg?.active||reg.scope!==new URL('./',location.href).href)throw Error('Serviço de notificações ainda não disponível neste ambiente.');await reg.showNotification(title,{body,tag,icon:'./alivi-icon-192-r2.png',badge:'./badge-96.png',data:{page:'alerts'}})}
 $('notice-enable').onclick=async()=>{try{if(typeof Notification==='undefined')throw Error('Notificações indisponíveis neste navegador. No iPhone, instale a ALIVI na tela inicial.');const result=await Notification.requestPermission();$('notice-status').textContent=result==='granted'?'Notificações autorizadas.':'Permissão não concedida.'}catch(e){$('notice-status').textContent=e.message}};
 $('notice-test').onclick=async()=>{try{await showSystemNotice('ALIVI • Teste','Suas notificações estão prontas.','alivi-test');$('notice-status').textContent='Aviso de teste solicitado ao sistema.'}catch(e){$('notice-status').textContent=e.message}};
 async function maybeNotify(rows){if(!uid||noticeBusy||!noticePermission())return;const p=noticePrefs(),hour=new Date().getHours(),account=uid;if(!p.auto||(p.quiet&&(hour>=22||hour<6)))return;const next=rows.filter(r=>p[r.page]&&!p.sent.includes(r.key)&&!p.seen.includes(r.key));if(!next.length)return;noticeBusy=true;try{await showSystemNotice('ALIVI • '+next.length+' aviso(s)',next.length===1?next[0].title+' — '+next[0].detail:'Você tem '+next.length+' avisos para conferir.','alivi-reminders');if(uid===account){const latest=noticePrefs();latest.sent=[...new Set([...latest.sent,...next.map(r=>r.key)])];storeNotice(latest)}}catch(e){if(uid===account)$('notice-status').textContent='Aviso não enviado: '+e.message}finally{noticeBusy=false}}
@@ -1507,7 +1522,7 @@ async function initFirebaseMessaging(){
   msgMod.onMessage(fcmMessaging,async payload=>{
    try{
     const v=payload.data||{};
-    if(uid&&session&&remotePushConsent(uid)&&!remotePushSigningOut)await showSystemNotice('ALIVI • Novo aviso','Abra sua ALIVI para conferir.',String(v.tag||'alivi-fcm'));
+    if(uid&&session&&remotePushConsent(uid)&&!remotePushSigningOut)await showSystemNotice('ALIVI TESTE • Novo aviso','Abra sua ALIVI para conferir.',String(v.tag||'alivi-fcm'));
    }catch(e){pushStatus('Aviso recebido, mas não exibido: '+e.message)}
   });
   fcmForegroundListener=true;
@@ -1723,7 +1738,7 @@ window.addEventListener('appinstalled',()=>{aliviInstallPrompt=null;aliviInstall
 async function aliviInstall(){if(aliviInstalled())return;if(aliviInstallPrompt){const p=aliviInstallPrompt;aliviInstallPrompt=null;await p.prompt();return;}alert(/iPhone|iPad|iPod/i.test(navigator.userAgent)?'No Safari, toque em Compartilhar e Adicionar à Tela de Início.':'Abra o menu do navegador e procure Instalar aplicativo ou Adicionar à tela inicial. Se não aparecer, o navegador não oferece instalação neste momento.');}
 $('alivi-install').onclick=aliviInstall;$('auth-install').onclick=aliviInstall;aliviInstallUI();
 let aliviUpdateChecking=false;
-function aliviSafeReload(){return !busy&&!syncing&&!mgRunning&&!voiceLoading&&!voiceModeOn&&!feedbackBusy&&!feedbackRec&&!remotePushSigningOut&&!aliviPushCheck&&!remotePushRestoreTask&&!document.querySelector('dialog[open]')&&!Object.keys(pending).length&&!Object.keys(edits).length&&!agendaEditing&&!aliviPendingImage&&!$('login').disabled&&!$('password').value&&(uid||!$('email').value.trim())&&!['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'].some(id=>$(id)?.value.trim())&&!document.hidden&&!new URLSearchParams(location.search).has('code');}
+function aliviSafeReload(){return !$('page-reports').classList.contains('active')&&!busy&&!syncing&&!mgRunning&&!voiceLoading&&!voiceModeOn&&!feedbackBusy&&!feedbackRec&&!remotePushSigningOut&&!aliviPushCheck&&!remotePushRestoreTask&&!document.querySelector('dialog[open]')&&!Object.keys(pending).length&&!Object.keys(edits).length&&!agendaEditing&&!aliviPendingImage&&!$('login').disabled&&!$('password').value&&(uid||!$('email').value.trim())&&!['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'].some(id=>$(id)?.value.trim())&&!document.hidden&&!new URLSearchParams(location.search).has('code');}
 function aliviNewer(v){const x=v.split('.').map(Number),y=VERSION.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;}
 async function aliviCheckVersion(){if(aliviUpdateChecking)return;aliviUpdateChecking=true;try{
  const r=await fetch('./version.json?check='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error();const v=await r.json();if(!/^\d+\.\d+\.\d+$/.test(v.version))throw Error();
@@ -1735,4 +1750,12 @@ async function aliviCheckVersion(){if(aliviUpdateChecking)return;aliviUpdateChec
  }catch{$('alivi-version-available').textContent='Versão publicada: não foi possível consultar.';}finally{aliviUpdateChecking=false;}}
 void aliviCheckVersion();setInterval(()=>void aliviCheckVersion(),60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void aliviCheckVersion()});
 
+// 3.11.8 — confirmação local de ações, individual e discreta.
+let aliviSilentWrite=false;
+function aliviNoticeException(q){const re=/[,;.!\s]+(?:mas\s+)?(?:n[aã]o\s+precisa\s+(?:me\s+)?(?:avisar|notificar|enviar(?:\s+(?:um|uma|o|a))?(?:\s+(?:aviso|notifica[cç][aã]o|lembrete))?)|sem\s+(?:aviso|notifica[cç][aã]o)(?:\s+extern[ao])?|n[aã]o\s+me\s+(?:avise|notifique))\s*(?:disso|sobre isso|deste registro)?[.!?]*$/iu;const m=String(q).match(re);return m?{text:q.slice(0,m.index).trim(),silent:true}:{text:q,silent:false};}
+const aliviReceiptKey=account=>'alivi-teste-receipts-v1:'+account;
+function aliviReceiptRows(){if(!uid)return [];try{return JSON.parse(localStorage.getItem(aliviReceiptKey(uid))||'[]').filter(r=>r&&r.key&&r.category&&r.title&&r.detail).slice(0,100);}catch{return [];}}
+async function aliviReceipt(category,id,g){const account=uid;if(!account||g!==generation)return;const p=noticePrefs();if(!p.auto)return;const key='receipt:'+id;const rows=aliviReceiptRows();if(rows.some(r=>r.key===key))return;const row={key,page:'home',category,title:category==='Relatório'?'Relatório disponível':'Registro confirmado: '+category,detail:'Confira os detalhes na sua ALIVI.',urgent:false};try{localStorage.setItem(aliviReceiptKey(account),JSON.stringify([row,...rows].slice(0,100)));renderAlerts();}catch{}if(!noticePermission()||aliviPushOptOut(account)||!remotePushConsent(account)||(p.quiet&&(new Date().getHours()>=22||new Date().getHours()<6)))return;try{if(g===generation&&uid===account)await showSystemNotice('ALIVI TESTE • '+category,row.title,key);}catch{if(g===generation)pushStatus('Confirmação registrada em Notificações; aviso do sistema não exibido.');}}
+function aliviOpenReports(){const d=localDay();$('report-start').value=d.slice(0,7)+'-01';$('report-end').value=d;$('report-preview').replaceChildren();$('report-status').textContent='Selecione o período e o tipo. Nenhum lançamento será alterado.';}
+$('report-form').addEventListener('submit',async e=>{e.preventDefault();if(!uid||busy)return;const g=generation,button=e.submitter;const kind=$('report-kind').value,start=$('report-start').value,end=$('report-end').value,mode=$('report-mode').value; if(!validDay(start)||!validDay(end)||start>end){$('report-status').textContent='Confira o período.';return;}if(kind==='stock'&&mode!=='all'){$('report-status').textContent='Selecione relatório completo para estoque.';return;}busy=true;try{await syncManagement();if(g!==generation)return;const text=AliviReports.build({kind,mode,start,end},ledger,$('management-sync').textContent);$('report-preview').replaceChildren();AliviReports.render(text,$('report-preview'));$('report-status').textContent='Relatório disponível. '+$('management-sync').textContent;if(button?.id==='report-pdf')AliviReports.download(text);void aliviReceipt('Relatório',crypto.randomUUID(),g);}catch(e){if(g===generation)$('report-status').textContent='Falha: '+e.message;}finally{busy=false;}});
 void restore();
