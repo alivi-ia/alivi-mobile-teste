@@ -1,4 +1,4 @@
-/* ALIVI 3.11.9 — relatórios determinísticos, sem API externa. Valores em centavos/gramas. */
+/* ALIVI 3.11.10 — relatórios determinísticos, sem API externa. Valores em centavos/gramas. */
 const AliviReports=(()=>{
  const HEADER='ALIVI IA — Gestão Inteligente de Negócios';
  const norm=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -8,10 +8,10 @@ const AliviReports=(()=>{
  const date=s=>s.split('-').reverse().join('/');
  const num=s=>Number(s.replace(/[^\d,\-]/g,'').replace(',','.'))||0;
  const sum=(a,k)=>a.filter(r=>r.kind===k).reduce((n,r)=>n+r.amount,0);
- function intent(q,today){const t=norm(q).replace(/^(?:oi\s+)?(?:alivi|alive|alvi)[,\s!:]+/,'').replace(/^(?:agora|por favor)[,\s]+/,'').trim();
-  if(/^(?:gere|gerar|exporte|baixe|salve|quero|pode gerar|pode fazer|faca|fazer)\s+(?:(?:o|esse|este|isso|meu|em|um|relatorio|agora)\s+)*pdf[.!?]*$/.test(t))return {previous:true,pdf:true};
-  if(/^pdf[.!?]*$/.test(t))return {previous:true,pdf:true};
-  if(!/^(?:(?:por favor|eu quero|quero|preciso de|pode|poderia|voce pode)\s+)*(?:gere|gerar|faca|fazer|monte|mostre|mostrar|apresente|apresentar|liste|consulte|exiba|detalhe|detalhar|qual|quanto|relatorio|fluxo de caixa|resumo|estoque)\b/.test(t))return null;
+ function intent(q,today){const t=norm(q).replace(/^(?:oi\s+)?(?:alivi|alive|alvi)[,\s!:]+/,'').replace(/^(?:(?:agora|por favor)[,\s]+)+/,'').trim();
+  if(/^(?:gere|gerar|exporte|exportar|baixe|baixar|salve|salvar|quero|pode gerar|pode fazer|faca|fazer)\s+(?:(?:o|esse|este|isso|meu|em|um|relatorio|agora)\s+)*pdf[.!?]*$/.test(t))return {previous:true,pdf:true};
+  if(/^(?:pdf|em pdf|baixar pdf|exportar pdf|exportar em pdf)[.!?]*$/.test(t))return {previous:true,pdf:true};
+  if(!/^(?:(?:por favor|eu quero|quero|preciso de|pode|poderia|voce pode)\s+)*(?:gere|gerar|faca|fazer|monte|mostre|mostrar|apresente|apresentar|liste|consulte|exiba|detalhe|detalhar|qual|quanto|relatorio|fluxo de caixa|resumo|estoque|despesas|gastos|receitas|contas a pagar|contas a receber)\b/.test(t))return null;
   if(!/\b(?:relatorio|fluxo de caixa|estoque|despesas|gastos|gastei|receitas|recebi|financeiro|contas a pagar|contas a receber|saldo de caixa|lucro|movimentacoes)\b/.test(t))return null;
   // Não interceptar perguntas conceituais nem instruções de registro.
   if(/\b(?:como fazer|como funciona|exemplo|modelo de|o que e)\b/.test(t))return null;
@@ -34,7 +34,7 @@ const AliviReports=(()=>{
  function build(spec,books,sync){const {kind,mode,start,end}=spec,stock=kind==='stock',fmt=stock?kg:cash,inc=stock?'in':'income',out=stock?'out':'expense';const all=books[kind]||[],settled=all.filter(r=>stock||r.status!=='pending');const before=settled.filter(r=>r.date<start),period=settled.filter(r=>r.date>=start&&r.date<=end),pending=all.filter(r=>r.status==='pending'&&r.date>=start&&r.date<=end);
  const opening=sum(before,'opening')+sum(period,'opening');const initial=sum(before,inc)-sum(before,out)+opening,incoming=sum(period,inc),outgoing=sum(period,out),result=incoming-outgoing;const scope=stock?'Estoque':kind==='business'?'Empresarial':'Pessoal';
  const title=stock?'Relatório de estoque':mode==='pay'?'Contas a pagar':mode==='receive'?'Contas a receber':mode==='expense'?'Relatório de despesas':mode==='income'?'Relatório de receitas':'Relatório de fluxo de caixa';
- const lines=[HEADER,title,scope+' | '+(start==='0001-01-01'?'Histórico completo':date(start))+' a '+date(end),'INDICADORES', (stock?'Entradas':'Receitas')+'\t'+fmt(incoming),(stock?'Saídas':'Despesas')+'\t'+fmt(outgoing),(stock?'Movimentação líquida':'Resultado de caixa')+'\t'+fmt(result),'DEMONSTRATIVO', (stock?'Saldo inicial registrado':'Saldo inicial / abertura registrada')+'\t'+fmt(initial),'Entradas\t'+fmt(incoming),'Saídas\t'+fmt(outgoing),'Saldo final registrado\t'+fmt(initial+result)];
+ const lines=[HEADER,title,scope+' | '+(start==='0001-01-01'?'Histórico completo':date(start))+' a '+date(end)+(!String(sync).startsWith('Sincronizado')?' | DADOS LOCAIS — sincronização não confirmada':''),'INDICADORES', (stock?'Entradas':'Receitas')+'\t'+fmt(incoming),(stock?'Saídas':'Despesas')+'\t'+fmt(outgoing),(stock?'Movimentação líquida':'Resultado de caixa')+'\t'+fmt(result),'DEMONSTRATIVO', (stock?'Saldo inicial registrado':'Saldo inicial / abertura registrada')+'\t'+fmt(initial),'Entradas\t'+fmt(incoming),'Saídas\t'+fmt(outgoing),'Saldo final registrado\t'+fmt(initial+result)];
  if(stock){const map=new Map();for(const r of [...before,...period]){let key=norm(r.title),v=map.get(key)||{title:r.title,initial:0,in:0,out:0};if(r.date<start)v.initial+=(r.kind===inc?1:-1)*r.amount;else v[r.kind]+=r.amount;map.set(key,v);}lines.push('SALDO POR MATERIAL','Material\tInicial\tEntradas\tSaídas\tFinal');for(const v of [...map.values()].sort((a,b)=>a.title.localeCompare(b.title)))lines.push([clean(v.title),kg(v.initial),kg(v.in),kg(v.out),kg(v.initial+v.in-v.out)].join('\t'));}
  const selected=(mode==='pay'||mode==='receive'?pending.filter(r=>r.kind===(mode==='pay'?out:inc)):period.filter(r=>mode==='expense'?r.kind===out:mode==='income'?r.kind===inc:true)).sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title));
  lines.push('MOVIMENTAÇÕES DETALHADAS','Data\tTipo\tDescrição\tConta\tValor');for(const r of selected)lines.push([date(r.date),r.status==='pending'?(r.kind===inc?'A receber':'A pagar'):r.kind==='opening'?'Saldo inicial':r.kind===inc?(stock?'Entrada':'Receita'):(stock?'Saída':'Despesa'),clean(r.title),clean(r.account||'—'),fmt(r.amount)].join('\t'));if(!selected.length)lines.push('Nenhum lançamento nesta seleção. Valores representam apenas os registros estruturados; mensagens da conversa não são lançamentos confirmados.');
