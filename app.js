@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.13',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.14',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -988,6 +988,107 @@ function aliviAgendaWithNotice(q,silent){
 }
 function aliviSearchPolicy(q){const t=agendaNorm(reminderRequestText(q));const privateQuery=/\b(?:minha|minhas|meu|meus|nossa|nosso)\b.*\b(?:empresa|memoria|agenda|estoque|caixa|prioridade|gasto|despesa|receita|saldo|compromisso|conversa)\b|\b(?:lembra|lembre|memoria|memorias|ultima informacao|pedi para|conversamos|guardou|salvei|registrei|nome da minha empresa|meu historico|meus dados)\b/.test(t);const explicit=/\b(?:pesquise|pesquisar|busque|buscar|procure|consulte)\b.*\b(?:internet|web|online|noticias|fontes)\b|^(?:pesquise|busque na internet)\b/.test(t);const external=/\b(?:noticias|cotacao|dolar|previsao do tempo|temperatura|placar|classificacao|campeonato|brasileirao|futebol|ultimas noticias|atual presidente|eleicoes|resultado do jogo|hoje no mundo)\b/.test(t);return {search:explicit||(!privateQuery&&$('search-web').checked),auto_search:!privateQuery&&(explicit||external)};}
 
+// 3.11.14 — ponte piloto semântica. O plano da IA nunca autoriza mutações.
+let coreStatusCache=null;
+function aliviCoreCandidate(q,readPlan,reportSpec){
+ const t=agendaNorm(reminderRequestText(q));
+ if(!t)return false;
+ const hypothetical=/\b(?:simulacao|simule|hipotetico|se eu|se fosse|vendesse|comprasse|gastasse|nao registre|nao grave|nao lance)\b/.test(t);
+ if(hypothetical)return /\b(?:estoque|placas?|kg|caixa|caxa|saldo|despesa|receita|financeiro|venda|vendesse|comprasse|gastasse)\b/.test(t);
+ if(readPlan)return false; // caminho exato existente: sem custo extra
+ const query=/\?|\b(?:qual|quais|quanto|quantos|quantas|qto|qtos|qta|qtas|como se chama|me diga|me fala|me informa|me informe|me mostra|me mostre|consulte|verifique|temos|tenho)\b/.test(t);
+ const domain=/\b(?:empresa|empreza|empresarial|estoque|placas?|caixa|caxa|saldo|financeiro|agenda|compromissos?|lembretes?|quilos?|kg)\b/.test(t);
+ if(!query||!domain)return false;
+ // Relatórios explícitos individuais, agenda/lançamentos explícitos: preservar a rota antiga.
+ const mixed=/\b(?:e|tambem|alem|mais)\b/.test(t)&&(/\b(?:qual|quanto|quantos|quantas|qto|qtos|nome|saldo)\b/.test(t));
+ if(reportSpec&&!mixed&&/^(?:alivi\s+)?(?:relatorio|gere|gerar|faca|emita|monte|exporte|mostre|liste)\b/.test(t))return false;
+ if(!mixed&&/^(?:registre|registrar|lance|cadastre|adicione|agende|marque|salve|guarde|anote|gastei|recebi|produzi|cancele|exclua|apague|reagende)\b/.test(t))return false;
+ return true;
+}
+async function aliviCoreFetch(path,token,body){
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),22000);
+ try{const r=await fetch(getBase()+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},signal:ctl.signal,...(body?{body:JSON.stringify(body)}:{})});const data=await r.json().catch(()=>null);return {ok:r.ok,status:r.status,data};}finally{clearTimeout(timer);}
+}
+async function aliviCoreEnabled(token,account,g){
+ if(coreStatusCache?.account===account&&coreStatusCache.g===g&&Date.now()-coreStatusCache.at<60000)return coreStatusCache.enabled;
+ const r=await aliviCoreFetch('/core/status',token);
+ if(account!==uid||g!==generation)throw Error('Sessão alterada');
+ if(!r.ok||typeof r.data?.enabled_for_account!=='boolean')throw Error('Não foi possível conferir a disponibilidade do CORE.');
+ const enabled=r.data.enabled_for_account;coreStatusCache={account,g,at:Date.now(),enabled};return enabled;
+}
+async function aliviCoreSnapshot(account,g,kind){
+ const current=()=>account===uid&&g===generation;
+ if(!current())throw Error('Sessão alterada');
+ // Consultas estritas GET: nunca descarregar filas pendentes de gestão aqui.
+ if(kind==='memory'){
+  let all=[];for(let offset=0;offset<10000;offset+=100){const rows=await db('user_memory','GET','select=user_id,id,memory_key,memory_value&user_id=eq.'+encodeURIComponent(account)+'&order=updated_at.desc,id.desc&limit=100&offset='+offset);if(!current()||!Array.isArray(rows)||rows.some(r=>r.user_id!==account||typeof r.memory_value!=='string'||typeof r.memory_key!=='string'))throw Error('Memória não confirmada na conta');all.push(...rows);if(rows.length<100)return all;}throw Error('Limite de memória');
+ }
+ if(Object.keys(pending).length||!mgReady)throw Error('Gestão ainda não sincronizada');
+ const out={finance:[],business:[],stock:[],agenda:[]};
+ for(let offset=0;offset<20000;offset+=500){const rows=await db('alivi_management','GET','select=user_id,kind,record_id,payload,deleted&user_id=eq.'+encodeURIComponent(account)+'&order=kind.asc,record_id.asc&limit=500&offset='+offset);if(!current()||Object.keys(pending).length||!Array.isArray(rows)||rows.some(r=>r.user_id!==account||!kinds.includes(r.kind)||typeof r.deleted!=='boolean'||(!r.deleted&&(r.payload?.id!==r.record_id||!validManagement(r.kind,r.payload)))))throw Error('Gestão não confirmada na conta');for(const r of rows)if(!r.deleted)out[r.kind].push(r.payload);if(rows.length<500)return out;}throw Error('Limite de consulta de gestão');
+}
+function aliviCoreStockMatches(target,totals){
+ const normalize=s=>agendaNorm(s).split(/\s+/).filter(Boolean).map(w=>w.length>3?w.replace(/s$/,''):w);
+ const words=normalize(target).filter(w=>!['de','do','da','o','a','estoque','material','materiai','kg','quilo','todo','atual'].includes(w));
+ return words.length?totals.filter(r=>{const keys=normalize(r.title);return words.every(w=>keys.includes(w));}):totals;
+}
+async function aliviCoreExecute(plan,q,account,g){
+ const known=new Set(['memory.read','finance.balance','stock.balance','agenda.read','reminder.read','clarify','conversation.reply','finance.report','stock.report','report.pdf','web.search','memory.write','finance.write','stock.write','agenda.write','reminder.write','record.update','record.delete']);
+ const actions=plan?.actions;
+ if(plan?.mode!=='plan_only'||plan.executed!==false||!Array.isArray(actions)||!actions.length||actions.length>12||actions.some(a=>!a||!known.has(a.name)||!['personal','business','unspecified'].includes(a.scope)||typeof a.target!=='string'||a.target.length>250||typeof a.period!=='string'||a.period.length>100||typeof a.question!=='string'||a.question.length>300))throw Error('Plano semântico inválido');
+ const current=()=>account===uid&&g===generation;
+ if(!current())throw Error('Sessão alterada');
+ const hypothetical=/\b(?:simulacao|simule|hipotetico|se eu|se fosse|vendesse|comprasse|gastasse|nao registre|nao grave|nao lance)\b/.test(agendaNorm(q));
+ const needsM=actions.some(a=>a.name==='memory.read');const needsG=actions.some(a=>['finance.balance','stock.balance','agenda.read','reminder.read'].includes(a.name));
+ const [m,b]=await Promise.all([needsM?aliviCoreSnapshot(account,g,'memory').catch(()=>null):null,needsG?aliviCoreSnapshot(account,g,'management').catch(()=>null):null]);
+ if(!current())throw Error('Sessão alterada');
+ const today=localDay(),lines=[];let unsupported=false;
+ for(const a of actions){
+  if(a.name==='clarify'){lines.push(a.question?'Preciso esclarecer: '+a.question:'Preciso esclarecer sua solicitação.');continue;}
+  if(a.name==='memory.read'){
+   if(!m){lines.push('Não consegui confirmar a memória no servidor.');continue;}
+   if(/\b(?:nome|empresa|empreza)\b/.test(agendaNorm(a.target))){const c=aliviConfirmedCompany(m);lines.push(c?'Empresa: '+c+'.':'Não encontrei um único nome de empresa confirmado na memória.');}
+   else{lines.push('A consulta a esse tipo de memória ainda não está integrada ao CORE piloto.');}continue;
+  }
+  if(!['finance.balance','stock.balance','agenda.read','reminder.read'].includes(a.name)){unsupported=true;continue;}
+  if(!b){lines.push('Não consegui confirmar os registros de gestão no servidor. Confira a sincronização.');continue;}
+  if(a.name==='finance.balance'){
+   if(a.period&&!/^(?:hoje|atual|today|current)$/i.test(a.period)){lines.push('O CORE piloto ainda não consulta saldo financeiro por período específico.');continue;}
+   let k=a.scope==='business'?'business':a.scope==='personal'?'finance':'';
+   if(!k){const f=b.finance.length>0,bu=b.business.length>0;if(f!==bu)k=f?'finance':'business';}
+   if(!k){lines.push('Você quer consultar o caixa pessoal ou empresarial?');continue;}
+   const t=agendaNorm(a.target);if(t&&!/^(?:saldo|caixa|caxa|financeiro|saldo (?:do |de )?caixa|saldo atual|caixa empresarial|caixa pessoal|empresa|saldo da empresa|saldo financeiro)$/.test(t)){lines.push('Ainda não consigo confirmar um saldo por conta específica no CORE piloto.');continue;}
+   const entries=b[k].filter(r=>r.date<=today&&r.status!=='pending');const balance=entries.reduce((n,r)=>n+(r.kind==='expense'?-r.amount:r.amount),0);
+   lines.push('Saldo atual do caixa '+(k==='business'?'empresarial':'pessoal')+': '+money(balance)+'. '+(entries.length?'Registros liquidados até '+agendaDateLabel(today)+'.':'Nenhum lançamento liquidado registrado.'));continue;
+  }
+  if(a.name==='stock.balance'){
+   if(a.scope==='personal'){lines.push('O estoque atual é um módulo único por conta, sem separação pessoal/empresarial. Não vou atribuir esse saldo a um estoque pessoal.');continue;}
+   if(a.period&&!/^(?:hoje|atual|today|current)$/i.test(a.period)){lines.push('O CORE piloto ainda não consulta estoque por período específico.');continue;}
+   const totals=new Map();for(const r of b.stock.filter(r=>r.date<=today)){const key=AliviReports.stockKey(r.title),old=totals.get(key)||{title:AliviReports.stockTitle(r.title),n:0};old.n+=(r.kind==='in'?1:-1)*r.amount;totals.set(key,old);}
+   const matched=aliviCoreStockMatches(a.target,[...totals.values()]);lines.push('Estoque registrado nesta conta (até '+agendaDateLabel(today)+'):\n'+(matched.length?matched.map(r=>r.title+': '+kilos(r.n)+(r.n<0?' (saldo negativo: conferir)':'')).join('\n'):a.target?'Não encontrei material correspondente a '+a.target+'.':'Nenhum movimento registrado.'));continue;
+  }
+  const p=agendaNorm(a.period);if(p&&!['hoje','amanha','today','tomorrow'].includes(p)){lines.push('Qual dia deseja consultar na agenda? O piloto aceita hoje ou amanhã.');continue;}
+  if(a.target){lines.push('O CORE piloto ainda não filtra agenda por assunto.');continue;}
+  const day=['amanha','tomorrow'].includes(p)?agendaDay(1):today;const rem=a.name==='reminder.read';const rows=b.agenda.filter(r=>!r.done&&(r.daily?r.date<=day:r.date===day)&&(rem?(r.reminder&&!r.parentId||r.silentReminder):!r.parentId)).sort((x,y)=>(x.time||'99:99').localeCompare(y.time||'99:99'));
+  lines.push((rem?'Lembretes':'Agenda')+' de '+agendaDateLabel(day)+':\n'+(rows.length?rows.map(r=>(r.time||'Sem horário')+' — '+r.title).join('\n'):'Nenhum registro pendente.'));
+ }
+ if(hypothetical)lines.push('Nenhum lançamento foi realizado. O cálculo de cenários ainda não está integrado ao CORE piloto; os valores acima são os saldos atuais, não simulados.');
+ else if(unsupported)lines.push('Parte do pedido ainda não é executada pelo CORE piloto. Nenhuma gravação de gestão, pesquisa ou exportação foi realizada por ele.');
+ return [...new Set(lines)].join('\n\n')||'Não consegui confirmar uma consulta suportada pelo CORE piloto. Nenhum registro de gestão foi alterado.';
+}
+async function aliviCoreTry(q,history,token,g,readPlan,reportSpec){
+ if(!aliviCoreCandidate(q,readPlan,reportSpec))return null;
+ const account=uid;
+ try{if(!await aliviCoreEnabled(token,account,g))return null;
+  if(q.length>4000)return 'Pedido longo demais para o CORE piloto. Nenhum registro de gestão foi alterado.';
+  const ctx=history.filter(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.trim()).slice(-6).map(m=>({role:m.role,text:m.text.slice(0,1000)}));
+  const r=await aliviCoreFetch('/core/plan',token,{message:q,history:ctx});
+  if(account!==uid||g!==generation)throw Error('Sessão alterada');
+  if(!r.ok)return r.status===429?'Limite de testes do CORE atingido. Nenhum registro de gestão foi alterado.':'O CORE não conseguiu interpretar esta consulta agora. Nenhum registro de gestão foi alterado.';
+  return await aliviCoreExecute(r.data,q,account,g);
+ }catch(e){if(account!==uid||g!==generation)throw e;return 'Não consegui confirmar a interpretação pelo CORE. Tente novamente. Nenhum registro de gestão foi alterado.';}
+}
+
 async function sendChat(){
  const attachedImage=aliviPendingImage;
  const originalQuestion=$('message').value.trim()||(attachedImage?'Descreva esta imagem em português.':'');
@@ -1033,14 +1134,16 @@ async function sendChat(){
   const imageAnswer=attachedImage?await aliviAnalyzeImage(attachedImage,q,token):null;
   if(g!==generation)return;
   const localHistory=visibleMessages().slice(-40).map(m=>({role:m.role,text:m.text.slice(0,1500)}));const history=$('memory-only').checked?[]:localHistory.slice(-20);
+  const coreReply=attachedImage||isDaily?null:await aliviCoreTry(originalQuestion,history,token,g,readPlan,reportSpec);
+  if(g!==generation)return;
   // Comandos explícitos e lembretes não precisam baixar a memória duas vezes.
   const naturalLedger=!attachedImage&&!reportSpec&&!isReminder&&!isAgenda?aliviNaturalLedger(q,localHistory):null;
-  let fact=(reportSpec||noReminder||isReminder||isAgenda||naturalLedger||attachedImage||nameChange||memoryChange)?'':memoryFact(reminderCleanVoiceLead(q));
-  if(!fact&&!reportSpec&&!noReminder&&!isReminder&&!attachedImage&&!nameChange&&!memoryChange&&/^(?:guarde|salve|registre|memorize|anote) (?:isso|essa informacao|esse detalhe)(?: (?:na|em) (?:minha |sua )?memoria)?[.!?]*$/.test(agendaNorm(reminderRequestText(q)))){const prev=[...visibleMessages()].reverse().find(m=>m.role==='user');if(prev&&prev.text.length<=1000&&!isReminderIntent(prev.text)&&!aliviNeedsManagement(prev.text)&&!AliviReports.intent(prev.text,localDay())){if(confirm('Salvar esta mensagem anterior na memória?\n\n'+prev.text))fact=prev.text;}}
+  let fact=(coreReply!==null||reportSpec||noReminder||isReminder||isAgenda||naturalLedger||attachedImage||nameChange||memoryChange)?'':memoryFact(reminderCleanVoiceLead(q));
+  if(coreReply===null&&!fact&&!reportSpec&&!noReminder&&!isReminder&&!attachedImage&&!nameChange&&!memoryChange&&/^(?:guarde|salve|registre|memorize|anote) (?:isso|essa informacao|esse detalhe)(?: (?:na|em) (?:minha |sua )?memoria)?[.!?]*$/.test(agendaNorm(reminderRequestText(q)))){const prev=[...visibleMessages()].reverse().find(m=>m.role==='user');if(prev&&prev.text.length<=1000&&!isReminderIntent(prev.text)&&!aliviNeedsManagement(prev.text)&&!AliviReports.intent(prev.text,localDay())){if(confirm('Salvar esta mensagem anterior na memória?\n\n'+prev.text))fact=prev.text;}}
   const listMemory=!isReminder&&!attachedImage&&!fact&&!nameChange&&!memoryChange&&/\b(?:mostre|liste|exiba|consulte|quais)\b[\s\S]*\bmem[oó]rias?\b[\s\S]*\b(?:salvas?|permanentes?)\b/iu.test(q);
   let memory=[];
   // Pré-leitura paralela; a rejeição é tratada mesmo se uma ação local responder.
-  const memoryJob=(!reportSpec&&!isDaily&&!isReminder&&!isAgenda&&!naturalLedger&&!attachedImage&&!fact&&!listMemory&&!nameChange&&!memoryChange)?readChatMemories().then(rows=>({rows}),error=>({error})):null;
+  const memoryJob=(coreReply===null&&!reportSpec&&!isDaily&&!isReminder&&!isAgenda&&!naturalLedger&&!attachedImage&&!fact&&!listMemory&&!nameChange&&!memoryChange)?readChatMemories().then(rows=>({rows}),error=>({error})):null;
   if(g!==generation)return;
   const user=stamp({role:'user',text:attachedImage?'[Imagem analisada; arquivo não armazenado]\n'+originalQuestion:originalQuestion});
   try{
@@ -1050,7 +1153,8 @@ async function sendChat(){
   if($('message').value.trim()===originalQuestion)$('message').value='';
   associate(user,project);messages.push(user);maybeTitleNewChat(project,q);chatSave();questionRecorded=true;
   let memoryStatus='',directReply=imageAnswer?.reply||'',receipt='',pdfText='';
-  if(reportSpec){
+  if(coreReply!==null){directReply=coreReply;}
+  else if(reportSpec){
    if(reportSpec.error)directReply=reportSpec.error;
    else if(reportSpec.previous){const last=[...visibleMessages()].reverse().find(m=>m.role==='assistant'&&AliviReports.parse(m.text));if(last){directReply=last.text;pdfText=last.text;receipt='Relatório';}else directReply='Solicite primeiro um relatório de fluxo de caixa, despesas ou estoque e depois peça para gerar em PDF.';}
    else{await syncManagement();if(g!==generation)return;const k=reportSpec.kind==='auto'?aliviBookScope(q,localHistory):reportSpec.kind;if(!k)directReply='Você deseja o relatório financeiro pessoal ou empresarial? Diga, por exemplo, “relatório de fluxo de caixa empresarial”.';else if(!ledger[k].length&&!$('management-sync').textContent.startsWith('Sincronizado'))directReply='Não consegui confirmar os dados do '+(k==='stock'?'estoque':'financeiro')+' no servidor. Não vou emitir um relatório zerado sem confirmação. Confira a sincronização e tente novamente.';else{const company=await aliviReportCompany(k,g);if(g!==generation)return;directReply=AliviReports.build({...reportSpec,kind:k,company},ledger,$('management-sync').textContent);if(reportSpec.pdf)pdfText=directReply;receipt='Relatório';}}
@@ -1094,7 +1198,7 @@ async function sendChat(){
     if(exception.silent)directReply+=' Confirmação externa dispensada para este registro; avisos do servidor para vencimentos ainda dependem da integração.';
    }
   }
-  if(fact){
+  if(coreReply===null&&fact){
    try{memoryStatus=await storeMemory(fact,g);directReply=memoryStatus+' Informação: '+fact;if(/^Memória salva/u.test(memoryStatus))receipt='Memória';}
    catch(e){memoryStatus='Memória não salva: '+e.message;directReply=memoryStatus;}
   }else if(!directReply&&listMemory){
@@ -1867,7 +1971,7 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();aliviInstal
 window.addEventListener('appinstalled',()=>{aliviInstallPrompt=null;aliviInstallUI()});
 async function aliviInstall(){if(aliviInstalled())return;if(aliviInstallPrompt){const p=aliviInstallPrompt;aliviInstallPrompt=null;await p.prompt();return;}alert(/iPhone|iPad|iPod/i.test(navigator.userAgent)?'No Safari, toque em Compartilhar e Adicionar à Tela de Início.':'Abra o menu do navegador e procure Instalar aplicativo ou Adicionar à tela inicial. Se não aparecer, o navegador não oferece instalação neste momento.');}
 $('alivi-install').onclick=aliviInstall;$('auth-install').onclick=aliviInstall;aliviInstallUI();
-// 3.11.13 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
+// 3.11.14 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
 let aliviUpdateChecking=false,aliviUpdateSnooze=0,aliviUpdateReloading=false;
 const aliviUpdateDrafts=['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'];
 function aliviSafeReload(){
