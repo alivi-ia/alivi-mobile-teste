@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.12',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.13',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -1256,8 +1256,8 @@ $('alivi-password-form').onsubmit=async e=>{
  }catch(e){status.textContent='Não foi possível alterar: '+e.message;}finally{busy=false;$('alivi-password-save').disabled=false;}
 };
 $('clear-chat').onclick=async()=>{if(!uid||busy||syncing||!confirm('Apagar conversas sincronizadas em todos os aparelhos?'))return;busy=true;try{await db('chat_messages','DELETE','user_id=eq.'+encodeURIComponent(uid));messages=[];associations=Object.create(null);saveProjects();lastReply='';chatSave();stopAudio()}catch(e){alert(e.message)}finally{busy=false}};chatRender();
-async function update(){go('settings');const st=$('updateStatus');st.textContent='Verificando atualização...';try{const response=await fetch('./version.json?check='+Date.now(),{cache:'no-store'});if(!response.ok)throw Error('Servidor indisponível');const v=await response.json();if(!v.version||typeof v.version!=='string')throw Error('Versão inválida');if(!aliviSafeReload()){st.textContent='Conclua a operação ou salve o rascunho antes de atualizar.';return;}const reg=await navigator.serviceWorker?.getRegistration();if(reg){await reg.update();if(reg.waiting){st.textContent='Atualização encontrada. Aplicando...';reg.waiting.postMessage({type:'SKIP_WAITING'});setTimeout(()=>location.reload(),1200);return}}if(v.version!==VERSION){st.textContent='Versão '+v.version+' disponível. Reabrindo para carregar...';setTimeout(()=>location.reload(),1200)}else st.textContent='ALIVI atualizada: '+v.version+'.'}catch(e){st.textContent='Não foi possível verificar: '+e.message;st.classList.add('error')}}
-$('update').onclick=update;$('menu-update').onclick=update;render();if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{})}navigator.serviceWorker?.addEventListener('controllerchange',()=>{void aliviCheckVersion()});
+async function update(){await aliviCheckVersion(true);}
+$('update').onclick=update;$('menu-update').onclick=update;render();if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>{})}navigator.serviceWorker?.addEventListener('controllerchange',()=>{void aliviCheckVersion()});
 
 
 // Agenda local, isolated by authenticated account. No cloud schema changes.
@@ -1867,18 +1867,48 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();aliviInstal
 window.addEventListener('appinstalled',()=>{aliviInstallPrompt=null;aliviInstallUI()});
 async function aliviInstall(){if(aliviInstalled())return;if(aliviInstallPrompt){const p=aliviInstallPrompt;aliviInstallPrompt=null;await p.prompt();return;}alert(/iPhone|iPad|iPod/i.test(navigator.userAgent)?'No Safari, toque em Compartilhar e Adicionar à Tela de Início.':'Abra o menu do navegador e procure Instalar aplicativo ou Adicionar à tela inicial. Se não aparecer, o navegador não oferece instalação neste momento.');}
 $('alivi-install').onclick=aliviInstall;$('auth-install').onclick=aliviInstall;aliviInstallUI();
-let aliviUpdateChecking=false;
-function aliviSafeReload(){return !$('page-reports').classList.contains('active')&&!busy&&!syncing&&!mgRunning&&!voiceLoading&&!voiceModeOn&&!feedbackBusy&&!feedbackRec&&!remotePushSigningOut&&!aliviPushCheck&&!remotePushRestoreTask&&!document.querySelector('dialog[open]')&&!Object.keys(pending).length&&!Object.keys(edits).length&&!agendaEditing&&!aliviPendingImage&&!$('login').disabled&&!$('password').value&&(uid||!$('email').value.trim())&&!['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'].some(id=>$(id)?.value.trim())&&!document.hidden&&!new URLSearchParams(location.search).has('code');}
+// 3.11.13 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
+let aliviUpdateChecking=false,aliviUpdateSnooze=0,aliviUpdateReloading=false;
+const aliviUpdateDrafts=['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'];
+function aliviSafeReload(){
+ const q=new URLSearchParams(location.search),h=new URLSearchParams(location.hash.slice(1));
+ return !document.hidden&&!q.has('code')&&!q.has('error')&&!q.has('error_code')&&!h.has('access_token')&&!h.has('error')&&!h.has('error_code')&&!$('login').disabled&&!$('google-login').disabled&&!(!uid&&($('password').value||$('email').value.trim()))&&!refreshing&&!busy&&!syncing&&!mgRunning&&!voiceLoading&&!voiceModeOn&&!feedbackBusy&&!feedbackRec&&!remotePushSigningOut&&!aliviPushCheck&&!remotePushRestoreTask&&!document.querySelector('dialog[open]')&&!Object.keys(pending).length&&!Object.keys(edits).length&&!agendaEditing&&!aliviPendingImage&&!$('page-reports').classList.contains('active')&&!aliviUpdateDrafts.some(id=>String($(id)?.value||'').trim());
+}
 function aliviNewer(v){const x=v.split('.').map(Number),y=VERSION.split('.').map(Number);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return false;}
-async function aliviCheckVersion(){if(aliviUpdateChecking)return;aliviUpdateChecking=true;try{
- const r=await fetch('./version.json?check='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error();const v=await r.json();if(!/^\d+\.\d+\.\d+$/.test(v.version))throw Error();
- $('alivi-version-available').textContent='Versão publicada: '+v.version+(v.version===VERSION?' (atualizada)':' — atualização disponível.');
- if(!aliviNewer(v.version)||!aliviSafeReload())return;
- const key='alivi-teste-update-attempt:'+v.version,last=Number(sessionStorage.getItem(key)||0);if(Date.now()-last<120000)return;
- const reg=await navigator.serviceWorker?.getRegistration();if(reg)await reg.update();if(!aliviSafeReload())return;
- sessionStorage.setItem(key,String(Date.now()));location.reload();
- }catch{$('alivi-version-available').textContent='Versão publicada: não foi possível consultar.';}finally{aliviUpdateChecking=false;}}
-void aliviCheckVersion();setInterval(()=>void aliviCheckVersion(),60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void aliviCheckVersion()});
+function aliviUpdateStatus(text){$('updateStatus').textContent=text;$('alivi-update-detail').textContent=text;}
+function aliviUpdateNotice(version,text,force=false){aliviUpdateStatus(text);$('alivi-update-target').textContent=version;const n=$('alivi-update-banner');n.hidden=!(force||Date.now()>=aliviUpdateSnooze);}
+function aliviUpdateHide(){$('alivi-update-banner').hidden=true;}
+$('alivi-update-now').onclick=()=>void aliviCheckVersion(true);
+$('alivi-update-later').onclick=()=>{aliviUpdateSnooze=Date.now()+600000;aliviUpdateHide();};
+async function aliviUpdateFetch(path){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),10000);try{const u=new URL(path,location.href);u.searchParams.set('alivi-update-check',String(Date.now()));const r=await fetch(u.href,{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error('Servidor indisponível');return await r.text();}finally{clearTimeout(timer);}}
+async function aliviUpdatePublished(version){const [html,app,sw]=await Promise.all([aliviUpdateFetch('./index.html'),aliviUpdateFetch('./app.js?v='+version),aliviUpdateFetch('./sw.js')]);return html.includes('app.js?v='+version+'"')&&app.includes("const VERSION='"+version+"'")&&sw.includes("alivi-homologacao-v"+version+"'");}
+function aliviWorkerVersion(worker){return new Promise(resolve=>{if(!worker||typeof MessageChannel==='undefined')return resolve('');const channel=new MessageChannel();let timer;const done=v=>{clearTimeout(timer);channel.port1.close();resolve(v||'');};timer=setTimeout(()=>done(''),700);channel.port1.onmessage=e=>done(e.data?.version);try{worker.postMessage({type:'ALIVI_VERSION'},[channel.port2]);}catch{done('');}});}
+async function aliviWorkerReady(version){
+ if(!navigator.serviceWorker)return true;const scope=new URL('./',location.href).href;let reg=await navigator.serviceWorker.getRegistration(scope);if(!reg)reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});if(reg.scope!==scope)return false;
+ await reg.update();
+ for(let i=0;i<20;i++){
+  if(reg.waiting)reg.waiting.postMessage({type:'SKIP_WAITING'});
+  if(!reg.installing&&!reg.waiting&&await aliviWorkerVersion(reg.active)===version){const controller=navigator.serviceWorker.controller;if(controller&&await aliviWorkerVersion(controller)===version)return true;if(!controller)return true;}
+  await new Promise(resolve=>setTimeout(resolve,500));
+ }return false;
+}
+async function aliviCheckVersion(manual=false){
+ if(aliviUpdateChecking||aliviUpdateReloading)return;aliviUpdateChecking=true;let target='';
+ try{
+  const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),10000);let v;try{const r=await fetch('./version.json?check='+Date.now(),{cache:'no-store',signal:ctl.signal});if(!r.ok)throw Error('Servidor indisponível');v=await r.json();}finally{clearTimeout(timeout);}if(!/^\d+\.\d+\.\d+$/.test(v.version))throw Error('Versão inválida');target=v.version;
+  const newer=aliviNewer(target);$('alivi-version-available').textContent='Versão publicada: '+target+(target===VERSION?' (atualizada)':newer?' — atualização disponível.':' — versão instalada mais recente.');
+  if(!newer){aliviUpdateHide();aliviUpdateStatus('ALIVI atualizada: '+VERSION+'.');return;}
+  if(!aliviSafeReload()){aliviUpdateNotice(target,'Nova versão disponível. Conclua a operação, feche a janela aberta ou salve o rascunho; a atualização será retomada automaticamente.',manual);return;}
+  const key='alivi-teste-update-attempt:'+target,last=Number(sessionStorage.getItem(key)||0);if(!manual&&Date.now()-last<60000){aliviUpdateNotice(target,'Nova versão detectada. Aguardando nova tentativa automática.');return;}
+  if(!await aliviUpdatePublished(target)){aliviUpdateNotice(target,'O GitHub ainda está publicando os arquivos. Tentaremos novamente.',manual);return;}
+  aliviUpdateNotice(target,'Preparando os arquivos da nova versão. Você pode continuar usando a ALIVI.',manual);
+  if(!await aliviWorkerReady(target)){aliviUpdateNotice(target,'A nova versão ainda não está pronta no navegador. Tentaremos novamente; você também pode usar Atualizar minha ALIVI.',manual);return;}
+  if(!aliviSafeReload()){aliviUpdateNotice(target,'Atualização pronta. Será aplicada assim que você concluir a operação.',manual);return;}
+  sessionStorage.setItem(key,String(Date.now()));aliviUpdateReloading=true;aliviUpdateStatus('Aplicando a versão '+target+'...');try{location.reload();}catch(e){aliviUpdateReloading=false;throw e;}
+ }catch(e){if(target&&aliviNewer(target))aliviUpdateNotice(target,'Não foi possível concluir a atualização. Tentaremos novamente quando a conexão estiver disponível.',manual);else{$('alivi-version-available').textContent='Versão publicada: não foi possível consultar.';if(manual)aliviUpdateStatus('Não foi possível verificar a atualização. Confira a conexão.');}}
+ finally{aliviUpdateChecking=false;}
+}
+setInterval(()=>void aliviCheckVersion(),30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void aliviCheckVersion()});window.addEventListener('focus',()=>void aliviCheckVersion());window.addEventListener('online',()=>void aliviCheckVersion());
 
 // 3.11.12 — confirmação local de ações, individual e discreta.
 let aliviSilentWrite=false;
@@ -1888,4 +1918,4 @@ function aliviReceiptRows(){if(!uid)return [];try{return JSON.parse(localStorage
 async function aliviReceipt(category,id,g){const account=uid;if(!account||g!==generation)return;const p=noticePrefs();if(!p.auto)return;const key='receipt:'+id;const rows=aliviReceiptRows();if(rows.some(r=>r.key===key))return;const row={key,page:'home',category,title:category==='Relatório'?'Relatório disponível':'Registro confirmado: '+category,detail:'Confira os detalhes na sua ALIVI.',urgent:false};try{localStorage.setItem(aliviReceiptKey(account),JSON.stringify([row,...rows].slice(0,100)));renderAlerts();}catch{}if(!noticePermission()||aliviPushOptOut(account)||!remotePushConsent(account)||(p.quiet&&(new Date().getHours()>=22||new Date().getHours()<6)))return;try{if(g===generation&&uid===account)await showSystemNotice('ALIVI TESTE • '+category,row.title,key);}catch{if(g===generation)pushStatus('Confirmação registrada em Notificações; aviso do sistema não exibido.');}}
 function aliviOpenReports(){const d=localDay();$('report-start').value=d.slice(0,7)+'-01';$('report-end').value=d;$('report-preview').replaceChildren();$('report-status').textContent='Selecione o período e o tipo. Nenhum lançamento será alterado.';}
 $('report-form').addEventListener('submit',async e=>{e.preventDefault();if(!uid||busy)return;const g=generation,button=e.submitter;const kind=$('report-kind').value,start=$('report-start').value,end=$('report-end').value,mode=$('report-mode').value; if(!validDay(start)||!validDay(end)||start>end){$('report-status').textContent='Confira o período.';return;}if(kind==='stock'&&mode!=='all'){$('report-status').textContent='Selecione relatório completo para estoque.';return;}busy=true;try{await syncManagement();if(g!==generation)return;if(!ledger[kind].length&&!$('management-sync').textContent.startsWith('Sincronizado'))throw Error('Não foi possível confirmar os dados no servidor. Relatório zerado não emitido.');const company=await aliviReportCompany(kind,g);if(g!==generation)return;const text=AliviReports.build({kind,mode,start,end,company},ledger,$('management-sync').textContent);$('report-preview').replaceChildren();AliviReports.render(text,$('report-preview'));$('report-status').textContent='Relatório disponível. '+$('management-sync').textContent;if(button?.id==='report-pdf')AliviReports.download(text);void aliviReceipt('Relatório',crypto.randomUUID(),g);}catch(e){if(g===generation)$('report-status').textContent='Falha: '+e.message;}finally{busy=false;}});
-void restore();
+void restore().finally(()=>void aliviCheckVersion());
