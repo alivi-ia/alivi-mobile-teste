@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.23',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.24',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -710,7 +710,7 @@ function aliviListIntent(q,history=[]){
  if((['replace','remove'].includes(op)&&!old)||(['replace','add'].includes(op)&&!item))return {error:'Informe o item de forma clara. Não alterei nenhuma lista.'};
  return {op,name,items,old,item};
 }
-function aliviListEq(value){return 'eq.'+encodeURIComponent('"'+String(value).replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"');}
+function aliviListEq(value){return 'eq.'+encodeURIComponent(String(value));}
 async function aliviListExecute(cmd,g){
  if(cmd.error)return cmd.error;
  const account=uid, current=()=>{if(!account||uid!==account||g!==generation)throw Error('Sessão alterada');};
