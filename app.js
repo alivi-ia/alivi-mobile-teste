@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.16',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.17',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -988,7 +988,7 @@ function aliviAgendaWithNotice(q,silent){
 }
 function aliviSearchPolicy(q){const t=agendaNorm(reminderRequestText(q));const privateQuery=/\b(?:minha|minhas|meu|meus|nossa|nosso)\b.*\b(?:empresa|memoria|agenda|estoque|caixa|prioridade|gasto|despesa|receita|saldo|compromisso|conversa)\b|\b(?:lembra|lembre|memoria|memorias|ultima informacao|pedi para|conversamos|guardou|salvei|registrei|nome da minha empresa|meu historico|meus dados)\b/.test(t);const explicit=/\b(?:pesquise|pesquisar|busque|buscar|procure|consulte)\b.*\b(?:internet|web|online|noticias|fontes)\b|^(?:pesquise|busque na internet)\b/.test(t);const external=/\b(?:noticias|cotacao|dolar|previsao do tempo|temperatura|placar|classificacao|campeonato|brasileirao|futebol|ultimas noticias|atual presidente|eleicoes|resultado do jogo|hoje no mundo)\b/.test(t);return {search:explicit||(!privateQuery&&$('search-web').checked),auto_search:!privateQuery&&(explicit||external)};}
 
-// 3.11.16 — ponte piloto semântica. O plano da IA nunca autoriza mutações.
+// 3.11.17 — ponte piloto semântica. O plano da IA nunca autoriza mutações.
 let coreStatusCache=null;
 function aliviCoreHypothetical(q){return /\b(?:simulacao|simule|simula|simular|hipotetico|hipotetica|se eu|se fosse|caso eu|vendesse|comprasse|gastasse|nao registr(?:e|a|ar)|nao grav(?:e|a|ar)|nao lanc(?:e|a|ar)|sem registr(?:ar|o)|sem gravar|sem lancar)\b/.test(agendaNorm(reminderRequestText(q)));}
 function aliviCoreScenarioCandidate(q){const t=agendaNorm(reminderRequestText(q));return aliviCoreHypothetical(q)&&/\b(?:estoque|placas?|kg|quilos?|caixa|caxa|saldo|despesa|receita|financeiro|venda|vender|vendesse|comprar|comprasse|gastar|gastasse|mercadoria|material)\b/.test(t);}
@@ -1127,18 +1127,18 @@ async function aliviCoreTry(q,history,token,g,readPlan,reportSpec){
  }catch(e){if(account!==uid||g!==generation)throw e;return 'Não consegui confirmar a interpretação pelo CORE. Tente novamente. Nenhum registro de gestão foi alterado.';}
 }
 
-// ACTION piloto 3.11.16: somente rascunhos. Não há chamada de confirmação/execução nesta MOBILE.
+// ACTION piloto 3.11.17: prévia validada e confirmação explícita, com dupla barreira remota.
 function aliviActionPilot(account){return account==='14295e83-9abe-47ea-9cf4-cfdcd956fd39';}
 function aliviActionKey(account){return 'alivi-action-draft-v1:'+account;}
 function aliviActionIdValid(id){return typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)&&id!=='00000000-0000-0000-0000-000000000000';}
 function aliviActionRef(account){const id=localStorage.getItem(aliviActionKey(account));if(id===null)return null;if(!aliviActionIdValid(id))throw Error('Referência local inválida');return id;}
-function aliviActionCommand(q){const t=agendaNorm(q).replace(/^alivi[,!\s]+/,'').replace(/[.!?]+$/,'').trim();if(/^(?:consultar|consulte|recuperar|recupere|mostrar|mostre) (?:a )?(?:operacao|venda|rascunho) pendente$/.test(t))return 'get';if(/^(?:cancelar|cancele) (?:a |o )?(?:operacao|venda|rascunho) pendente$/.test(t))return 'cancel';if(/^(?:confirmar|confirme|executar|execute|autorizar|autorize) (?:a |o )?(?:operacao|venda|rascunho) pendente$/.test(t))return 'blocked';return null;}
+function aliviActionCommand(q){const t=agendaNorm(q).replace(/^alivi[,!\s]+/,'').replace(/[.!?]+$/,'').trim();if(/^(?:consultar|consulte|recuperar|recupere|mostrar|mostre) (?:a )?(?:operacao|venda|rascunho) pendente$/.test(t))return 'get';if(/^(?:cancelar|cancele) (?:a |o )?(?:operacao|venda|rascunho) pendente$/.test(t))return 'cancel';if(/^(?:confirmar|confirme|executar|execute|autorizar|autorize) (?:a |o )?(?:operacao|venda|rascunho) pendente$/.test(t))return 'confirm';if(/^(?:detalhes da operacao pendente|detalhes tecnicos da operacao)$/.test(t))return 'details';return null;}
 function aliviActionCandidate(q){const t=agendaNorm(reminderRequestText(q));if(aliviCoreHypothetical(q)||/^(?:me (?:lembre|lembra|avise|avisa)|memorize|memoriza|guarde|lembre-se)\b/.test(t)||/\b(?:nao quero registrar|nao quero gravar|nao quero lancar)\b/.test(t))return false;
  const sale=/\b(?:vendi|vendemos|comercializei|comercializamos|venda|vendido|vendida|vendas)\b/.test(t),record=/\b(?:registre|registra|registrar|lance|lanca|lancar|anote|anota|salve|salva|cadastre|dar baixa)\b/.test(t);
  const query=/^(?:quanto|quantos|quantas|qto|qtos|qual|quais|como|quando|me diga|me fala|me informe|mostre|liste|relatorio)\b/.test(t);
  return sale&&(record||(!query&&/\b(?:vendi|vendemos|comercializei|comercializamos)\b/.test(t)));}
-function aliviActionChecked(d,id){
- if(!d||d.mode!=='draft_only'||d.id!==id||!['pending','cancelled','expired','confirmed'].includes(d.status)||d.can_execute!==false||d.executed!==(d.status==='confirmed'))throw Error('Resposta de rascunho inválida');
+function aliviActionChecked(d,id,mode='draft_only'){
+ if(!d||d.mode!==mode||(mode==='confirmation'&&(d.status!=='confirmed'||typeof d.replayed!=='boolean'))||d.id!==id||!['pending','cancelled','expired','confirmed'].includes(d.status)||d.can_execute!==false||d.executed!==(d.status==='confirmed'))throw Error('Resposta de rascunho inválida');
  const p=d.proposal,integer=Number.isSafeInteger;
  if(!p||Object.keys(p).sort().join(',')!=='cash_before,cents,day,grams,material,payment,stock_before'||p.payment!=='pix'||typeof p.material!=='string'||!p.material.trim()||p.material.length>130||!/^\d{4}-\d{2}-\d{2}$/.test(p.day)||!validDay(p.day)||!['grams','cents','stock_before','cash_before'].every(k=>integer(p[k]))||p.grams<1||p.cents<1||p.grams>999999999000||p.cents>999999999000||p.stock_before<p.grams||!integer(p.cash_before+p.cents)||d.cash_after_cents!==p.cash_before+p.cents||d.stock_after_grams!==p.stock_before-p.grams)throw Error('Valores da prévia não conferem');
  const a=Date.parse(d.created_at),b=Date.parse(d.expires_at);if(typeof d.created_at!=='string'||typeof d.expires_at!=='string'||!Number.isFinite(a)||!Number.isFinite(b)||b-a!==600000)throw Error('Validade não conferida');
@@ -1146,38 +1146,64 @@ function aliviActionChecked(d,id){
  else if('receipt'in d||'confirmed_at'in d)throw Error('Comprovante inesperado');
  return d;
 }
-function aliviActionText(d){const p=d.proposal,brl=n=>'R$ '+aliviCoreFormat(BigInt(n),2),kg=n=>aliviCoreFormat(BigInt(n),3).replace(/,000$/,'').replace(/(,\d*?[1-9])0+$/,'$1')+' kg';
- const head=d.status==='pending'?'ALIVI ACTION — PRÉVIA DE VENDA (NÃO EXECUTADA)':d.status==='confirmed'?'ALIVI ACTION — COMPROVANTE RECUPERADO':d.status==='cancelled'?'ALIVI ACTION — RASCUNHO CANCELADO':'ALIVI ACTION — RASCUNHO EXPIRADO';
- const lines=[head,'Material: '+p.material,'Quantidade: '+kg(p.grams),'Recebimento: Pix — '+brl(p.cents),'Caixa da prévia: '+brl(p.cash_before)+' → '+brl(d.cash_after_cents),'Estoque da prévia: '+kg(p.stock_before)+' → '+kg(d.stock_after_grams),'Referência dos saldos: '+agendaDateLabel(p.day),'ID: '+d.id];
- if(d.status==='pending')lines.push('Válido até '+new Date(d.expires_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})+' (Brasília).','Confira os dados. A execução permanece bloqueada nesta versão piloto. Nenhuma venda foi realizada. Use Consultar ou Cancelar abaixo.');
- else if(d.status==='confirmed')lines.push('Comprovante de operação anterior recuperado. Os valores são históricos; nenhuma nova venda foi realizada por esta consulta.');
- else lines.push('Nenhuma venda foi realizada por este rascunho.');return lines.join('\n\n');
+function aliviActionText(d,details=false){
+ const p=d.proposal,brl=n=>'R$ '+aliviCoreFormat(BigInt(n),2),kg=n=>aliviCoreFormat(BigInt(n),3).replace(/,000$/,'').replace(/(,\d*?[1-9])0+$/,'$1')+' kg';
+ const material=AliviReports.stockTitle(p.material)||p.material;
+ const head=d.status==='pending'?'Preparei sua venda. Confira antes de confirmar:':d.status==='confirmed'?'Venda registrada com sucesso.':d.status==='cancelled'?'Venda cancelada.':'O prazo para confirmar esta venda terminou.';
+ const lines=[head,'Material: '+material,'Quantidade: '+kg(p.grams),'Recebimento via Pix: '+brl(p.cents)];
+ if(d.status==='pending'||d.status==='confirmed')lines.push((d.status==='pending'?'Caixa previsto: ':'Caixa após a venda: ')+brl(p.cash_before)+' → '+brl(d.cash_after_cents),(d.status==='pending'?'Estoque previsto: ':'Estoque após a venda: ')+kg(p.stock_before)+' → '+kg(d.stock_after_grams),'Data da operação: '+agendaDateLabel(p.day));
+ if(d.status==='pending')lines.push('Nada foi lançado ainda. Use Revisar e confirmar ou Cancelar rascunho. A prévia vale por até 10 minutos.');
+ else if(d.status==='confirmed')lines.push('Comprovante da operação registrada. Os saldos acima são os da ocasião da venda.');
+ else lines.push('Nenhum lançamento foi realizado por este rascunho.');
+ if(details)lines.push('Detalhes técnicos solicitados:','Referência: '+d.id,'Material original: '+p.material,'Criado: '+d.created_at,'Validade: '+d.expires_at,...(d.status==='confirmed'?['Confirmado: '+d.confirmed_at]:[]));
+ return lines.join('\n\n');
 }
 async function aliviActionTry(q,history,token,g){const account=uid,command=aliviActionCommand(q);if(!aliviActionPilot(account)||(!command&&!aliviActionCandidate(q)))return null;
- const current=()=>uid===account&&generation===g;const verify=()=>{if(!current())throw Error('Sessão alterada');};let id=null;
- try{verify();if(command==='blocked')return 'A execução de vendas permanece bloqueada nesta versão piloto. Consulte ou cancele o rascunho; nenhum lançamento foi realizado.';
-  id=aliviActionRef(account);if(command&&!id)return 'Nenhum rascunho local para consultar ou cancelar neste dispositivo.';
-  if(!command){const status=await aliviCoreFetch('/core/action/status',token);verify();if(!status.ok||status.data?.preview_enabled_for_account!==true)return 'ACTION indisponível para esta conta. Nenhuma venda foi realizada.';if(!mgReady||Object.keys(pending).length)return 'A gestão ainda não está sincronizada. Confira a sincronização antes de preparar a venda. Nenhum lançamento realizado.';}
+ const current=()=>uid===account&&generation===g;const verify=()=>{if(!current())throw Error('Sessão alterada');};let id=null,attempted=false;
+ const unknown='Não consegui verificar o resultado da confirmação. Ela pode ter sido registrada. Use Consultar operação para conferir a mesma venda antes de tentar novamente.';
+ try{verify();
+  id=aliviActionRef(account);if(command&&!id)return 'Nenhuma operação disponível neste dispositivo.';
   const call=async(stage,extra={})=>{verify();const r=await aliviCoreFetch('/core/action/draft/'+stage,token,{draft_id:id,...extra});verify();return r;};
-  const finish=d=>{verify();const checked=aliviActionChecked(d,id);if(checked.status!=='pending'&&aliviActionRef(account)===id)localStorage.removeItem(aliviActionKey(account));return aliviActionText(checked);};
-  if(command){const r=await call(command);if(r.ok)return finish(r.data);return 'Não consegui verificar o rascunho '+id+' (HTTP '+r.status+'). A referência foi mantida. Nenhuma venda foi executada por esta consulta.';}
-  // Recuperar primeiro. Se a resposta for 422, reutilizar o mesmo ID; o banco rejeita conflitos.
-  if(id){const old=await call('get');if(old.ok)return finish(old.data)+(old.data.status==='pending'?'\n\nJá existe uma prévia. Consulte ou cancele antes de preparar outra venda.':'\n\nEnvie a nova solicitação novamente para preparar outro rascunho.');if(old.status!==422)return 'Não consegui recuperar a operação anterior. Consulte a mesma referência antes de tentar novamente: '+id;}
+  const finish=(d,{mode='draft_only',details=false,releaseConfirmed=false}={})=>{verify();const checked=aliviActionChecked(d,id,mode);if(checked.status!=='pending'&&(checked.status!=='confirmed'||releaseConfirmed)&&aliviActionRef(account)===id)localStorage.removeItem(aliviActionKey(account));return aliviActionText(checked,details);};
+  if(command==='confirm'){
+   const status=await aliviCoreFetch('/core/action/status',token);verify();
+   if(!status.ok||status.data?.backend_version!=='2.10.8'||status.data?.preview_enabled_for_account!==true||status.data?.execution_enabled!==true||status.data?.mode!=='confirmation_route_enabled')return 'A confirmação ainda não está disponível para esta conta. Nenhuma nova venda foi enviada. Você pode consultar ou cancelar a prévia.';
+   if(!mgReady||mgRunning||Object.keys(pending).length)return 'A gestão ainda está sincronizando. Confira a sincronização antes de confirmar. Nenhuma nova venda foi enviada.';
+   const before=await call('get');if(!before.ok)return 'Não consegui recuperar a prévia. Consulte a operação novamente antes de confirmar. Nenhuma nova venda foi enviada.';
+   const d=aliviActionChecked(before.data,id);if(d.status!=='pending')return finish(d);
+   if(Date.parse(d.expires_at)<=Date.now())return 'O prazo da prévia terminou. Consulte a operação antes de preparar outra venda.';
+   if(aliviActionRef(account)!==id)return 'A operação mudou neste dispositivo. Consulte novamente antes de confirmar.';
+   if(!confirm(aliviActionText(d)+'\n\nATENÇÃO: ao confirmar, o recebimento e a saída de estoque serão registrados. Deseja confirmar esta venda?'))return 'Você não confirmou a venda. A prévia foi mantida; nenhuma nova venda foi enviada.';
+   verify();if(aliviActionRef(account)!==id||!mgReady||mgRunning||Object.keys(pending).length||Date.parse(d.expires_at)<=Date.now())return 'A sessão, a prévia ou a sincronização mudou. Consulte novamente. Nenhuma nova venda foi enviada.';
+   attempted=true;const r=await aliviCoreFetch('/core/action/confirm',token,{draft_id:id,confirm:true});verify();
+   if(!r.ok)return unknown;
+   const after=aliviActionChecked(r.data,id,'confirmation');
+   if(Object.keys(d.proposal).some(k=>after.proposal[k]!==d.proposal[k]))throw Error('Prévia divergente');
+   const text=finish(after,{mode:'confirmation'});
+   // Preserve the committed reference for recovery even if chat persistence fails.
+   if(!Object.keys(pending).length){try{await syncManagement();}catch{}verify();}
+   const record='action-'+id, synced=ledger.business.some(x=>x.id===record)&&ledger.stock.some(x=>x.id===record);
+   return text+(after.replayed?'\n\nEsta venda já estava registrada; nenhum lançamento duplicado foi criado.':'')+(synced?'':'\n\nA venda foi confirmada pelo servidor. A atualização da gestão local ainda precisa ser conferida.');
+  }
+  if(command){const r=await call(command==='details'?'get':command);if(r.ok)return finish(r.data,{details:command==='details'});return 'Não consegui verificar a operação. Sua referência foi mantida. Consulte novamente; nenhum novo lançamento foi enviado por esta consulta.';}
+  const status=await aliviCoreFetch('/core/action/status',token);verify();if(!status.ok||status.data?.preview_enabled_for_account!==true)return 'ACTION indisponível para esta conta. Nenhuma nova venda foi enviada.';if(!mgReady||Object.keys(pending).length)return 'A gestão ainda não está sincronizada. Confira a sincronização antes de preparar a venda. Nenhum novo lançamento enviado.';
+  // Recuperar primeiro; nunca criar uma nova venda automaticamente após confirmação incerta.
+  if(id){const old=await call('get');if(old.ok)return finish(old.data,{releaseConfirmed:true})+(old.data.status==='pending'?'\n\nJá existe uma prévia. Consulte, confirme ou cancele antes de preparar outra venda.':'\n\nSe deseja registrar outra venda, envie a nova solicitação novamente.');if(old.status!==422)return 'Não consegui recuperar a operação anterior. Consulte a mesma operação antes de tentar novamente.';}
   if(q.length>4000)return 'Pedido longo demais para o ACTION piloto. Nenhuma venda realizada.';
   if(!id){id=crypto.randomUUID();localStorage.setItem(aliviActionKey(account),id);if(aliviActionRef(account)!==id)throw Error('Referência não armazenada');}
   const ctx=history.filter(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.trim()).slice(-6).map(m=>({role:m.role,text:m.text.slice(0,1000)}));
   const r=await call('prepare',{message:q,history:ctx});
-  if(!r.ok){const msg=typeof r.data?.detail==='string'?r.data.detail.slice(0,300):'Não consegui preparar a venda.';return msg+' (HTTP '+r.status+'). Nenhuma venda realizada. Referência mantida: '+id+'. Consulte ou reenvie a solicitação para reutilizar esse ID.';}
-  if(r.data?.mode==='preview_only'&&r.data.executed===false&&r.data.can_execute===false&&['clarify','unsupported','simulation'].includes(r.data.proposal?.name)&&typeof r.data.proposal.question==='string'){return 'Não preparei uma venda. '+r.data.proposal.question.slice(0,300)+' Nenhum lançamento realizado. A referência será reutilizada ao reenviar a solicitação.';}
-  if(!mgReady||Object.keys(pending).length)return 'A sincronização mudou durante a preparação. Consulte a referência '+id+' antes de continuar. Nenhuma venda realizada.';
+  if(!r.ok)return 'Não consegui preparar a venda. Nenhum novo lançamento enviado. Consulte ou reenvie a solicitação para recuperar a mesma operação.';
+  if(r.data?.mode==='preview_only'&&r.data.executed===false&&r.data.can_execute===false&&['clarify','unsupported','simulation'].includes(r.data.proposal?.name)&&typeof r.data.proposal.question==='string'){return 'Não preparei uma venda. '+r.data.proposal.question.slice(0,300)+' Nenhum lançamento realizado.';}
+  if(!mgReady||Object.keys(pending).length)return 'A sincronização mudou durante a preparação. Consulte a operação antes de continuar. Nenhuma nova venda foi enviada.';
   return finish(r.data);
- }catch(e){if(!current())throw e;return 'Não consegui verificar a operação ACTION. Nenhuma venda foi executada por esta rota.'+(id?' Consulte a mesma referência: '+id+'.':' Confira a conexão e o armazenamento local.');}
+ }catch(e){if(!current())throw e;return attempted?unknown:'Não consegui verificar a operação. Consulte novamente. Nenhuma nova confirmação foi enviada por esta solicitação.';}
 }
 function aliviActionRenderControls(target){const account=uid,g=generation;if(!aliviActionPilot(account))return;let id;try{id=aliviActionRef(account);}catch{return;}if(!id)return;
- const panel=document.createElement('div');panel.className='bubble alivi';const title=document.createElement('small');title.textContent='ALIVI ACTION • RASCUNHO PILOTO';panel.append(title,document.createTextNode('Referência de operação neste dispositivo. Confirmação de venda desativada.'));
+ const panel=document.createElement('div');panel.className='bubble alivi';const title=document.createElement('small');title.textContent='ALIVI ACTION • OPERAÇÃO PILOTO';panel.append(title,document.createTextNode('Consulte a operação ou revise os dados antes de confirmar. A autorização é conferida no servidor.'));
  const controls=document.createElement('div');controls.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:10px';
- for(const [label,cmd] of [['Consultar operação','Consultar operação pendente'],['Cancelar rascunho','Cancelar rascunho pendente']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>{if(account!==uid||g!==generation||busy)return;try{if(aliviActionRef(account)!==id)return;}catch{return;}if($('message').value.trim()){$('chat-notice').textContent='Conclua seu texto antes de usar esta ação.';return;}$('message').value=cmd;void sendChat();};controls.append(b);}
- const disabled=document.createElement('button');disabled.type='button';disabled.className='secondary';disabled.disabled=true;disabled.textContent='Confirmar venda (bloqueado)';controls.append(disabled);panel.append(controls);target.append(panel);
+ for(const [label,cmd] of [['Consultar operação','Consultar operação pendente'],['Revisar e confirmar','Confirmar venda pendente'],['Cancelar rascunho','Cancelar rascunho pendente'],['Detalhes técnicos','Detalhes técnicos da operação']]){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>{if(account!==uid||g!==generation||busy)return;try{if(aliviActionRef(account)!==id)return;}catch{return;}if($('message').value.trim()||aliviPendingImage){$('chat-notice').textContent='Conclua seu texto ou anexo antes de usar esta ação.';return;}$('message').value=cmd;void sendChat();};controls.append(b);}
+ panel.append(controls);target.append(panel);
 }
 
 async function sendChat(){
@@ -2064,7 +2090,7 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();aliviInstal
 window.addEventListener('appinstalled',()=>{aliviInstallPrompt=null;aliviInstallUI()});
 async function aliviInstall(){if(aliviInstalled())return;if(aliviInstallPrompt){const p=aliviInstallPrompt;aliviInstallPrompt=null;await p.prompt();return;}alert(/iPhone|iPad|iPod/i.test(navigator.userAgent)?'No Safari, toque em Compartilhar e Adicionar à Tela de Início.':'Abra o menu do navegador e procure Instalar aplicativo ou Adicionar à tela inicial. Se não aparecer, o navegador não oferece instalação neste momento.');}
 $('alivi-install').onclick=aliviInstall;$('auth-install').onclick=aliviInstall;aliviInstallUI();
-// 3.11.16 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
+// 3.11.17 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
 let aliviUpdateChecking=false,aliviUpdateSnooze=0,aliviUpdateReloading=false;
 const aliviUpdateDrafts=['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'];
 function aliviSafeReload(){

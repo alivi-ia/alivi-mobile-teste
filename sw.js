@@ -1,5 +1,5 @@
-const CACHE='alivi-homologacao-v3.11.16';
-const FILES=['./','./index.html','./app.js','./app.js?v=3.11.16','./icon.svg','./logo-mark.png','./alivi-icon-192-r2.png','./alivi-icon-512-r2.png','./alivi-icon-maskable-512-r2.png','./alivi-apple-touch-180-r2.png','./badge-96.png','./manifest.webmanifest','./version.json','./alivi-avatar.webp','./alivi-reports.js','./alivi-reports.js?v=3.11.16'];
+const CACHE='alivi-homologacao-v3.11.17';
+const FILES=['./','./index.html','./app.js','./app.js?v=3.11.17','./icon.svg','./logo-mark.png','./alivi-icon-192-r2.png','./alivi-icon-512-r2.png','./alivi-icon-maskable-512-r2.png','./alivi-apple-touch-180-r2.png','./badge-96.png','./manifest.webmanifest','./version.json','./alivi-avatar.webp','./alivi-reports.js','./alivi-reports.js?v=3.11.17'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('alivi-homologacao-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('message',e=>{if(e.data?.type==='SKIP_WAITING')self.skipWaiting();if(e.data?.type==='ALIVI_VERSION')e.ports?.[0]?.postMessage({version:CACHE.split('-v').pop()})});
