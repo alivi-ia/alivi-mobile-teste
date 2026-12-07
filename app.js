@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.20',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.22',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -309,7 +309,7 @@ function scheduleVoiceResume(delay=550){
  },delay);
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&voiceModeOn)setVoiceMode(false)});
-function chatRender(force=true){const target=$('chat-log');const oldTop=target.scrollTop,nearBottom=target.scrollHeight-target.clientHeight-oldTop<70;const visible=visibleMessages();target.replaceChildren();visible.slice(-100).forEach(m=>{const d=document.createElement('div');d.className='bubble '+(m.role==='user'?'user':'alivi');const name=document.createElement('small');name.textContent=m.role==='user'?'VOCÊ':'ALIVI';d.append(name);if(m.role==='assistant'&&AliviReports.render(m.text,d)){d.classList.add('report-bubble');const btn=document.createElement('button');btn.className='secondary';btn.textContent='Baixar PDF';btn.onclick=()=>{try{AliviReports.download(m.text);}catch(e){alert('Não foi possível gerar o PDF: '+e.message);}};d.append(btn);}else d.append(document.createTextNode(m.text));target.append(d)});aliviActionRenderControls(target);document.querySelector('.welcome').hidden=visible.length>0;if(force||nearBottom)scrollLatest();else target.scrollTop=oldTop}
+function chatRender(force=true){const target=$('chat-log');const oldTop=target.scrollTop,nearBottom=target.scrollHeight-target.clientHeight-oldTop<70;const visible=visibleMessages();target.replaceChildren();visible.slice(-100).forEach(m=>{const d=document.createElement('div');d.className='bubble '+(m.role==='user'?'user':'alivi');const name=document.createElement('small');name.textContent=m.role==='user'?'VOCÊ':'ALIVI';d.append(name);if(m.role==='assistant'&&AliviReports.render(m.text,d)){d.classList.add('report-bubble');const btn=document.createElement('button');btn.className='secondary';btn.textContent='Baixar PDF';btn.onclick=()=>{try{AliviReports.download(m.text);}catch(e){alert('Não foi possível gerar o PDF: '+e.message);}};d.append(btn);}else d.append(document.createTextNode(m.text));target.append(d)});aliviActionRenderControls(target,visible);document.querySelector('.welcome').hidden=visible.length>0;if(force||nearBottom)scrollLatest();else target.scrollTop=oldTop}
 function chatSave(force=true){try{localStorage.setItem(CHATKEY+':'+uid,JSON.stringify(messages.slice(-100)))}catch(e){$('chat-notice').textContent='Não foi possível salvar histórico: '+e.message}chatRender(force);renderDesktopSidebar()}
 let audio=null,objectUrl=null,playbackEpoch=0;
 function stopAudio(){playbackEpoch++;if(audio){audio.pause();audio.src='';audio=null}if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null}if('speechSynthesis'in window)speechSynthesis.cancel()}
@@ -986,9 +986,22 @@ function aliviAgendaWithNotice(q,silent){
  const rows=[task];let notice='';if(!silent&&v.time){const d=new Date(v.date+'T'+v.time);d.setMinutes(d.getMinutes()-lead);if(d.getTime()<=Date.now())return 'O horário do aviso já passou. Escolha outra data ou antecedência.';const child={id:crypto.randomUUID(),title:('Aviso: '+title).slice(0,160),date:reminderDay(d),time:reminderClock(d),done:false,reminder:true,daily:false,parentId:task.id,leadMinutes:lead};if(!validTask(child))return 'Horário de aviso inválido.';rows.push(child);notice=' Aviso programado para '+agendaDateLabel(child.date)+' às '+child.time+(lead?' ('+lead+' min antes).':'.');}
  return saveAgenda([...agenda,...rows])?'Registrado na agenda: '+title+' — '+agendaDateLabel(task.date)+(task.time?' às '+task.time:'')+'.'+notice+(silent?' Sem aviso externo programado.':''):'Não consegui salvar o compromisso.';
 }
-function aliviSearchPolicy(q){const t=agendaNorm(reminderRequestText(q));const privateQuery=/\b(?:minha|minhas|meu|meus|nossa|nosso)\b.*\b(?:empresa|memoria|agenda|estoque|caixa|prioridade|gasto|despesa|receita|saldo|compromisso|conversa)\b|\b(?:lembra|lembre|memoria|memorias|ultima informacao|pedi para|conversamos|guardou|salvei|registrei|nome da minha empresa|meu historico|meus dados)\b/.test(t);const explicit=/\b(?:pesquise|pesquisar|busque|buscar|procure|consulte)\b.*\b(?:internet|web|online|noticias|fontes)\b|^(?:pesquise|busque na internet)\b/.test(t);const external=/\b(?:noticias|cotacao|dolar|previsao do tempo|temperatura|placar|classificacao|campeonato|brasileirao|futebol|ultimas noticias|atual presidente|eleicoes|resultado do jogo|hoje no mundo)\b/.test(t);return {search:explicit||(!privateQuery&&$('search-web').checked),auto_search:!privateQuery&&(explicit||external)};}
+function aliviSearchPolicy(q){
+ const t=agendaNorm(reminderRequestText(q));
+ const privateQuery=/\b(?:minha|minhas|meu|meus|nossa|nosso)\b.*\b(?:empresa|memoria|agenda|estoque|caixa|prioridade|gasto|despesa|receita|saldo|compromisso|conversa|contas?|preco|financas)\b|\b(?:lembra|lembre|memoria|memorias|ultima informacao|pedi para|conversamos|guardou|salvei|registrei|nome da minha empresa|meu historico|meus dados|me avise|agende|registre|anote|memorize)\b/.test(t);
+ const privateOperation=/\b(?:quanto (?:eu )?(?:gastei|recebi|vendi|paguei|produzi|tenho|dev[oê])|(?:meu|minha|meus|minhas|nosso|nossa) (?:vendas?|pagamentos?|recebimentos?|lancamentos?)|saldo da empresa)\b|^(?:vendi|vendemos|realizei|fiz|efetuei|acabei de vender|recebi|paguei|gastei|produzi|lance|registre|anote|salve|confirme|cancele|simule)\b/.test(t);
+ const noSearch=/\b(?:nao (?:pesquise|busque|procure|consulte|use a internet)|sem (?:pesquisar|pesquisa|internet|buscar))\b/.test(t);
+ if(privateQuery||privateOperation||noSearch)return {search:false,auto_search:false};
+ const explicit=/\b(?:pesquise|pesquisar|busque|buscar|procure|consulte)\b.*\b(?:internet|web|online|noticias|fontes)\b|^(?:pesquise|busque na internet)\b/.test(t);
+ const external=/\b(?:noticias|cotacao|cotacoes|dolar|euro|lme|previsao do tempo|temperatura|placar|classificacao|campeonato|brasileirao|futebol|ultimas noticias|atual presidente|eleicoes|resultado do jogo|hoje no mundo)\b/.test(t);
+ const current=/\b(?:hoje|hj|agora|atual(?:mente|izado|izada)?|ultim[oa]s?|nesta semana|este mes)\b/.test(t);
+ const question=/^(?:qual|quais|quanto|quantos|como|onde|quando|quem|o que|me diga|me fala|me informe|pesquise|busque|procure|consulte)\b|\?$/.test(t);
+ const currentPrice=question&&current&&/\b(?:precos?|valor|quanto|custa|vale|cotacao|cotacoes)\b/.test(t);
+ const publicMetal=question&&/\b(?:ouro|prata|platina|paladio|cobre|aluminio|zinco|chumbo|niquel|estanho)\b/.test(t)&&/\b(?:precos?|cotacao|cotacoes|quanto (?:custa|vale)|valor)\b/.test(t);
+ return {search:explicit||$('search-web').checked||currentPrice||publicMetal,auto_search:explicit||external||currentPrice||publicMetal||(current&&/\b(?:qual|quais|como|onde|quando|quanto|quem|o que)\b/.test(t))};
+}
 
-// 3.11.20 — ponte piloto semântica. O plano da IA nunca autoriza mutações.
+// 3.11.21 — ponte piloto semântica. O plano da IA nunca autoriza mutações.
 let coreStatusCache=null;
 function aliviCoreHypothetical(q){return /\b(?:simulacao|simule|simula|simular|hipotetico|hipotetica|se eu|se fosse|caso eu|vendesse|comprasse|gastasse|nao registr(?:e|a|ar)|nao grav(?:e|a|ar)|nao lanc(?:e|a|ar)|sem registr(?:ar|o)|sem gravar|sem lancar)\b/.test(agendaNorm(reminderRequestText(q)));}
 function aliviCoreScenarioCandidate(q){const t=agendaNorm(reminderRequestText(q));return aliviCoreHypothetical(q)&&/\b(?:estoque|placas?|kg|quilos?|caixa|caxa|saldo|despesa|receita|financeiro|venda|vender|vendesse|comprar|comprasse|gastar|gastasse|mercadoria|material)\b/.test(t);}
@@ -1127,7 +1140,7 @@ async function aliviCoreTry(q,history,token,g,readPlan,reportSpec){
  }catch(e){if(account!==uid||g!==generation)throw e;return 'Não consegui confirmar a interpretação pelo CORE. Tente novamente. Nenhum registro de gestão foi alterado.';}
 }
 
-// ACTION piloto 3.11.20: prévia validada e confirmação explícita, com dupla barreira remota.
+// ACTION piloto 3.11.21: prévia validada e confirmação explícita, com dupla barreira remota.
 function aliviActionPilot(account){return account==='14295e83-9abe-47ea-9cf4-cfdcd956fd39';}
 function aliviActionKey(account){return 'alivi-action-draft-v1:'+account;}
 function aliviActionIdValid(id){return typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)&&id!=='00000000-0000-0000-0000-000000000000';}
@@ -1150,6 +1163,13 @@ function aliviActionCandidate(q){
  return (sale&&record)||(!query&&(completed||delivery));
 }
 const aliviActionViewState=new Map();
+// Only associate a control panel with the answer that handled its actual operation.
+// Never infer the association from conversation text or persist it across sessions.
+let aliviActionControlAnchor=null;
+function aliviActionAnchorMatches(anchor,account,g,id,visible){
+ const last=visible.at(-1);
+ return !!anchor&&anchor.account===account&&anchor.g===g&&anchor.id===id&&last?.role==='assistant'&&last.id===anchor.messageId;
+}
 function aliviActionViewKey(account,id,g){return account+':'+id+':'+g;}
 function aliviActionButtons(status){return status==='pending'?[['Consultar operação','Consultar operação pendente'],['Revisar e confirmar','Confirmar venda pendente'],['Cancelar rascunho','Cancelar rascunho pendente'],['Detalhes técnicos','Detalhes técnicos da operação']]:[['Consultar operação','Consultar operação pendente'],['Detalhes técnicos','Detalhes técnicos da operação']];}
 function aliviActionCompatible(version){return ['2.10.8','2.10.9','2.10.10'].includes(version);}
@@ -1195,14 +1215,45 @@ function aliviActionContinuation(q,history){
 // transactional success claims from this untrusted route (even with an old chat).
 function aliviUnverifiedChatReply(reply,q,history){
  const t=agendaNorm(String(reply)).replace(/[*_`#]/g,'');
- const sale=/\b(?:vendas?|vendi|vendemos|pix|estoque|caixa|financeir[oa]s?|lancamentos?|receitas?|despesas?|pagamentos?|recebimentos?|transac(?:ao|oes)|operac(?:ao|oes)|saldo|contas?)\b/;
- const effect=/\b(?:registr\w+|lanc\w+|grav\w+|salv\w+|baix\w+|atualiz\w+|debit\w+|credit\w+|liquid\w+|execut\w+|efetiv\w+|efetu\w+|conclu\w+|confirm\w+|process\w+|realiz\w+|adicion\w+|deduz\w+|abati\w+|moviment\w+)\b/;
- const context=[q,...history.slice(-4).map(m=>m.text||'')].map(x=>agendaNorm(String(x))).join(' ');
- if((sale.test(t)||sale.test(context))&&(effect.test(t)||/\b(?:sucesso|feito|pronto|tudo certo|saldo agora|novo saldo|caixa agora)\b/.test(t)))return 'Não tenho um comprovante de execução para esta resposta. Não vou afirmar que houve lançamento ou alteração de saldo. Consulte a Gestão ou informe os dados da operação para preparar uma prévia validada.';
- if(sale.test(t)||sale.test(context))return 'Resposta conversacional — não comprova lançamentos nem saldos atuais.\n\n'+reply;
+ const question=agendaNorm(reminderRequestText(q));
+ // Do not inherit a financial domain for an unrelated new question. A short
+ // acknowledgement may refer to the preceding request, not any old chat text.
+ const domain=/\b(?:vendas?|vendi|vendemos|pix|estoque|caixa|financeir[oa]s?|lancamentos?|receitas?|despesas?|pagamentos?|recebimentos?|transac(?:ao|oes)|saldo|contas?)\b/;
+ const shortFollow=/^(?:sim|ok|certo|confirmo|isso|feito|ja (?:recebi|realizei)|pode (?:registrar|confirmar|lancar))(?:[.!?, ]|$)/.test(question)&&question.length<120;
+ const relevant=domain.test(question)||(shortFollow&&history.slice(-2).some(m=>domain.test(agendaNorm(String(m.text||'')))));
+ // Detect affirmative mutation claims, not reporting verbs such as
+ // "o ouro registrou alta", "preço atualizado" or "pesquisa realizada".
+ const object='(?:vendas?|estoque|caixa|saldo|lancamentos?|receitas?|despesas?|pagamentos?|recebimentos?|transac(?:ao|oes)|contas?|financeiro|gestao)';
+ const verb='(?:registrei|registramos|lancei|lancamos|gravei|gravamos|salvei|salvamos|baixei|baixamos|atualizei|atualizamos|debitei|debitamos|creditei|creditamos|liquidei|liquidamos|executei|executamos|efetivei|efetivamos|efetuei|efetuamos|conclui|concluimos|confirmei|confirmamos|processei|processamos|realizei|realizamos|adicionei|adicionamos|deduzi|deduzimos|abati|abatemos|movimentei|movimentamos)';
+ const participle='(?:registrad[oa]s?|lancad[oa]s?|gravad[oa]s?|salv[oa]s?|baixad[oa]s?|atualizad[oa]s?|debitad[oa]s?|creditad[oa]s?|liquidad[oa]s?|executad[oa]s?|efetivad[oa]s?|efetuad[oa]s?|concluid[oa]s?|confirmad[oa]s?|processad[oa]s?|realizad[oa]s?|adicionad[oa]s?|deduzid[oa]s?|abatid[oa]s?|movimentad[oa]s?)';
+ const personalMutation=new RegExp('\\b'+verb+'\\b[^.!?;]{0,90}\\b'+object+'\\b');
+ const passive=new RegExp('\\b(?:a |o |sua |seu )?'+object+'\\b\\s+(?:(?:ja |foi |foram |esta |estao |devidamente |completamente )*)'+participle+'\\b');
+ const localEffect=new RegExp('\\b'+participle+'\\b[^.!?;]{0,60}\\b(?:na sua gestao|no seu estoque|no seu caixa|na sua conta|no sistema|no banco de dados|na gestao|no financeiro)\\b');
+ const successOnly=/^(?:sim[,! ]*)?(?:feito|pronto|tudo certo|sucesso|registrado|lancado|confirmado)(?:[.! ,;:]|$)/;
+ const body=t;
+ const firstPerson=new RegExp('\\b'+verb+'\\b');
+ const bareResult=new RegExp('^\\s*(?:sim[, ]+)?(?:ja |foi |foram |esta |estao )*'+participle+'\\b');
+ const blocked=body.split(/[.!?;]+/).some(c=>{
+  if(!c.trim())return false;
+  const reporting=/\b(?:realizei|realizamos|conclui|concluimos|executei|executamos)\s+(?:uma |a |esta )?(?:pesquisa|consulta|busca|analise)\b/.test(c);
+  const researchOnly=reporting&&!/\b(?:na sua gestao|no seu estoque|no seu caixa|no sistema|no banco de dados|na gestao|no financeiro)\b/.test(c);
+  return (!researchOnly&&personalMutation.test(c))||localEffect.test(c)||passive.test(c)||(relevant&&!researchOnly&&(firstPerson.test(c)||bareResult.test(c)));
+ })||(relevant&&successOnly.test(body));
+ if(blocked)return 'Não tenho um comprovante de execução para esta resposta. Não vou afirmar que houve lançamento ou alteração de saldo. Consulte a Gestão ou informe os dados da operação para preparar uma prévia validada.';
+ if(relevant&&(aliviActionCandidate(q)||shortFollow||/\b(?:meu|minha|meus|minhas|nosso|nossa)\b/.test(question)))return 'Resposta conversacional — não comprova lançamentos nem saldos atuais.\n\n'+reply;
  return reply;
 }
-async function aliviActionTry(q,history,token,g){const account=uid,command=aliviActionCommand(q);
+// Only distinguish an already committed sale by an explicit, unambiguous
+// different weight. Same or missing weight retains conservative recovery.
+function aliviActionDistinctWeight(q,p){
+ const t=agendaNorm(reminderRequestText(q));
+ if(!p||!Number.isSafeInteger(p.grams)||!aliviActionCandidate(q)||! /\bpix\b/.test(t)||! /\b(?:recebi|recebemos|recebido)\b/.test(t)||/\b(?:nao|talvez|ou|se|simule|corrija|corrigir|estorne|estorno|repetir|repita)\b/.test(t))return false;
+ const matches=[...t.matchAll(/(?:^|\s)(\d+(?:[,.]\d{1,3})?)\s*(kg|quilos?|quilogramas?)\b/g)];
+ if(matches.length!==1)return false;
+ const grams=Number(matches[0][1].replace(',','.'))*1000;
+ return Number.isSafeInteger(grams)&&grams>0&&grams!==p.grams;
+}
+async function aliviActionTry(q,history,token,g,view={id:null}){const account=uid,command=aliviActionCommand(q);
  const follow=!command?aliviActionContinuation(q,history):null;
  if(follow?.reply)return follow.reply;
  if(!aliviActionPilot(account)){if(command||follow?.message||aliviActionFutureIntent(q)||aliviActionCandidate(q))return 'O registro integrado de vendas ainda não está disponível nesta conta. Nenhum lançamento foi realizado por este pedido.';return null;}
@@ -1212,9 +1263,9 @@ async function aliviActionTry(q,history,token,g){const account=uid,command=alivi
  const current=()=>uid===account&&generation===g;const verify=()=>{if(!current())throw Error('Sessão alterada');};let id=null,attempted=false;
  const unknown='Não consegui verificar o resultado da confirmação. Ela pode ter sido registrada. Use Consultar operação para conferir a mesma venda antes de tentar novamente.';
  try{verify();
-  id=aliviActionRef(account);if(command&&!id)return 'Nenhuma operação disponível neste dispositivo.';
+  id=aliviActionRef(account);if(command&&!id)return 'Nenhuma operação disponível neste dispositivo.';if(command&&id)view.id=id;
   const call=async(stage,extra={})=>{verify();const r=await aliviCoreFetch('/core/action/draft/'+stage,token,{draft_id:id,...extra});verify();return r;};
-  const finish=(d,{mode='draft_only',details=false,releaseConfirmed=false}={})=>{verify();const checked=aliviActionChecked(d,id,mode);aliviActionViewState.set(aliviActionViewKey(account,id,g),checked.status);if(aliviActionViewState.size>64)aliviActionViewState.delete(aliviActionViewState.keys().next().value);if(checked.status!=='pending'&&(checked.status!=='confirmed'||releaseConfirmed)&&aliviActionRef(account)===id)localStorage.removeItem(aliviActionKey(account));return aliviActionText(checked,details);};
+  const finish=(d,{mode='draft_only',details=false,releaseConfirmed=false}={})=>{verify();const checked=aliviActionChecked(d,id,mode);view.id=id;aliviActionViewState.set(aliviActionViewKey(account,id,g),checked.status);if(aliviActionViewState.size>64)aliviActionViewState.delete(aliviActionViewState.keys().next().value);if(checked.status!=='pending'&&(checked.status!=='confirmed'||releaseConfirmed)&&aliviActionRef(account)===id)localStorage.removeItem(aliviActionKey(account));return aliviActionText(checked,details);};
   if(command==='confirm'){
    const status=await aliviCoreFetch('/core/action/status',token);verify();
    if(!status.ok||!aliviActionCompatible(status.data?.backend_version)||status.data?.preview_enabled_for_account!==true||status.data?.execution_enabled!==true||status.data?.mode!=='confirmation_route_enabled')return 'A confirmação ainda não está disponível para esta conta. Nenhuma nova venda foi enviada. Você pode consultar ou cancelar a prévia.';
@@ -1238,21 +1289,21 @@ async function aliviActionTry(q,history,token,g){const account=uid,command=alivi
   if(command){const r=await call(command==='details'?'get':command);if(r.ok)return finish(r.data,{details:command==='details'});return 'Não consegui verificar a operação. Sua referência foi mantida. Consulte novamente; nenhum novo lançamento foi enviado por esta consulta.';}
   const status=await aliviCoreFetch('/core/action/status',token);verify();if(!status.ok||status.data?.preview_enabled_for_account!==true)return 'ACTION indisponível para esta conta. Nenhuma nova venda foi enviada.';if(!mgReady||Object.keys(pending).length)return 'A gestão ainda não está sincronizada. Confira a sincronização antes de preparar a venda. Nenhum novo lançamento enviado.';
   // Recuperar primeiro; nunca criar uma nova venda automaticamente após confirmação incerta.
-  if(id){const old=await call('get');if(old.ok)return finish(old.data,{releaseConfirmed:true})+(old.data.status==='pending'?'\n\nJá existe uma prévia. Consulte, confirme ou cancele antes de preparar outra venda.':'\n\nSe deseja registrar outra venda, envie a nova solicitação novamente.');if(old.status!==422)return 'Não consegui recuperar a operação anterior. Consulte a mesma operação antes de tentar novamente.';}
+  if(id){const old=await call('get');if(old.ok){const checked=aliviActionChecked(old.data,id);if(checked.status==='confirmed'&&aliviActionDistinctWeight(q,checked.proposal)){if(aliviActionRef(account)!==id)return 'A referência mudou em outro dispositivo. Consulte a operação antes de continuar.';finish(checked,{releaseConfirmed:true});if(aliviActionRef(account)!==null)return 'A referência mudou. Consulte a operação antes de continuar.';id=null;}else{return 'Operação anterior recuperada — este comprovante ou prévia não corresponde a uma nova venda.\n\n'+finish(checked,{releaseConfirmed:true})+(checked.status==='pending'?'\n\nJá existe uma prévia. Consulte, confirme ou cancele antes de preparar outra venda.':'\n\nNenhuma nova venda foi preparada por esta solicitação. Se deseja registrar outra venda, envie a nova solicitação novamente.');}}else if(old.status!==422)return 'Não consegui recuperar a operação anterior. Consulte a mesma operação antes de tentar novamente.';}
   if(q.length>4000)return 'Pedido longo demais para o ACTION piloto. Nenhuma venda realizada.';
   if(!id){id=crypto.randomUUID();localStorage.setItem(aliviActionKey(account),id);if(aliviActionRef(account)!==id)throw Error('Referência não armazenada');}
   const ctx=history.filter(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'&&m.text.trim()).slice(-6).map(m=>({role:m.role,text:m.text.slice(0,1000)}));
-  const r=await call('prepare',{message:q,history:ctx});
+  view.id=id;const r=await call('prepare',{message:q,history:ctx});
   if(!r.ok)return 'Não consegui preparar a venda. Nenhum novo lançamento enviado. Consulte ou reenvie a solicitação para recuperar a mesma operação.';
   if(r.data?.mode==='preview_only'&&r.data.executed===false&&r.data.can_execute===false&&['clarify','unsupported','simulation'].includes(r.data.proposal?.name)&&typeof r.data.proposal.question==='string'){return 'Não preparei uma venda. '+r.data.proposal.question.slice(0,300)+' Nenhum lançamento realizado.';}
   if(!mgReady||Object.keys(pending).length)return 'A sincronização mudou durante a preparação. Consulte a operação antes de continuar. Nenhuma nova venda foi enviada.';
   return finish(r.data);
  }catch(e){if(!current())throw e;return attempted?unknown:'Não consegui verificar a operação. Consulte novamente. Nenhuma nova confirmação foi enviada por esta solicitação.';}
 }
-function aliviActionRenderControls(target){const account=uid,g=generation;if(!aliviActionPilot(account))return;let id;try{id=aliviActionRef(account);}catch{return;}if(!id)return;
+function aliviActionRenderControls(target,visible){const account=uid,g=generation;if(!aliviActionPilot(account))return;let id;try{id=aliviActionRef(account);}catch{return;}if(!id||!aliviActionAnchorMatches(aliviActionControlAnchor,account,g,id,visible))return;
  const state=aliviActionViewState.get(aliviActionViewKey(account,id,g));const panel=document.createElement('div');panel.className='bubble alivi';const title=document.createElement('small');title.textContent='ALIVI ACTION • OPERAÇÃO PILOTO';panel.append(title,document.createTextNode(state==='confirmed'?'Venda confirmada. Consulte o comprovante da operação.':state==='pending'?'Consulte a operação ou revise os dados antes de confirmar. A autorização é conferida no servidor.':'Consulte a operação para verificar o estado atual antes de continuar.'));
  const controls=document.createElement('div');controls.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:10px';
- for(const [label,cmd] of aliviActionButtons(state)){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>{if(account!==uid||g!==generation||busy)return;try{if(aliviActionRef(account)!==id)return;}catch{return;}if($('message').value.trim()||aliviPendingImage){$('chat-notice').textContent='Conclua seu texto ou anexo antes de usar esta ação.';return;}$('message').value=cmd;void sendChat();};controls.append(b);}
+ for(const [label,cmd] of aliviActionButtons(state)){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>{if(account!==uid||g!==generation||busy)return;try{if(aliviActionRef(account)!==id||!aliviActionAnchorMatches(aliviActionControlAnchor,account,g,id,visibleMessages()))return;}catch{return;}if($('message').value.trim()||aliviPendingImage){$('chat-notice').textContent='Conclua seu texto ou anexo antes de usar esta ação.';return;}$('message').value=cmd;void sendChat();};controls.append(b);}
  panel.append(controls);target.append(panel);
 }
 
@@ -1301,7 +1352,8 @@ async function sendChat(){
   const imageAnswer=attachedImage?await aliviAnalyzeImage(attachedImage,q,token):null;
   if(g!==generation)return;
   const localHistory=visibleMessages().slice(-40).map(m=>({role:m.role,text:m.text.slice(0,1500)}));const history=$('memory-only').checked?[]:localHistory.slice(-20);
-  const actionReply=attachedImage?null:await aliviActionTry(originalQuestion,history,token,g);
+  const actionView={id:null};
+  const actionReply=attachedImage?null:await aliviActionTry(originalQuestion,history,token,g,actionView);
   if(g!==generation)return;
   const coreReply=actionReply!==null?actionReply:attachedImage||(isDaily&&!aliviCoreScenarioCandidate(originalQuestion))?null:await aliviCoreTry(originalQuestion,history,token,g,readPlan,reportSpec);
   if(g!==generation)return;
@@ -1385,7 +1437,7 @@ async function sendChat(){
    const memoryQuery=/^(?:e (?:isso|aquilo|sobre|quanto|como|qual)|e depois|e agora|sobre isso|e ele|e ela|e o restante)\b/i.test(agendaNorm(q))?q+' '+history.filter(m=>m.role==='user').slice(-2).map(m=>m.text).join(' '):q;
    const uniqueMemory=contextualMemories(memory,memoryQuery,history);
    aiStarted=performance.now();
-   const r=await fetch(getBase()+'/chat',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({message:aliviQuestionForAI(q),...aliviSearchPolicy(q),history,memory:['Capacidades da interface ALIVI: registros de gestão, agenda, memória e PDF são executados localmente por módulos próprios. Nesta resposta conversacional nenhuma gravação ou exportação foi confirmada: não declare que salvou, registrou, agendou ou gerou arquivos sem execução comprovada. Para dados pessoais use o contexto disponível, sem pesquisas externas irrelevantes. Não exiba IDs internos, referências técnicas ou horários de auditoria, salvo pedido explícito. Não invente pesquisa, prévia validada ou autorização de venda; use linguagem natural e concisa.',...aliviIdentityMemory(uniqueMemory,aliviProfile,uid).slice(0,29)]})});
+   const r=await fetch(getBase()+'/chat',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({message:aliviQuestionForAI(q),...aliviSearchPolicy(q),history,memory:['Capacidades da interface ALIVI: registros de gestão, agenda, memória e PDF são executados localmente por módulos próprios. Nesta resposta conversacional nenhuma gravação ou exportação foi confirmada: não declare que salvou, registrou, agendou ou gerou arquivos sem execução comprovada. Para dados pessoais use o contexto disponível, sem pesquisas externas irrelevantes. Não exiba IDs internos, referências técnicas ou horários de auditoria, salvo pedido explícito. Não invente pesquisa, prévia validada ou autorização de venda; use linguagem natural e concisa. Perguntas públicas novas não herdam intenção de registrar vendas do histórico. Uma pesquisa real não é um lançamento financeiro. Se o pedido for uma pesquisa, responda à pesquisa e não repita comprovantes anteriores.',...aliviIdentityMemory(uniqueMemory,aliviProfile,uid).slice(0,29)]})});
    data=await r.json().catch(()=>({}));
    if(r.ok&&typeof data.reply==='string')data.reply=aliviUnverifiedChatReply(data.reply,q,history);
    const policy=aliviSearchPolicy(q);if((!policy.search&&!policy.auto_search)||data.searched!==true){if(typeof data.reply==='string')data.reply=data.reply.replace(/(?:^|\n)\s*Pesquisa realizada em[^\n]*(?:\n[\s\S]*)?$/iu,'').trim();data.searched=false;}
@@ -1399,7 +1451,9 @@ async function sendChat(){
   try{await db('chat_messages','POST','on_conflict=id',{id:answer.id,role:answer.role,content:answer.text,created_at:answer.created_at})}
   catch(e){answerSynced=false;}
   if(g!==generation)return;
-  associate(answer,project);messages.push(answer);lastReply=answer.text;chatSave();
+  associate(answer,project);messages.push(answer);lastReply=answer.text;
+  aliviActionControlAnchor=actionReply!==null&&actionView.id?{account:uid,g,id:actionView.id,messageId:answer.id}:null;
+  chatSave();
   if(attachedImage&&aliviPendingImage===attachedImage)aliviClearImage();
   let pdfError='';if(pdfText){try{AliviReports.download(pdfText);}catch(e){pdfError=' PDF não gerado: '+e.message;}}
   if(receipt&&!exception.silent)void aliviReceipt(receipt,answer.id,g);
@@ -2141,7 +2195,7 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();aliviInstal
 window.addEventListener('appinstalled',()=>{aliviInstallPrompt=null;aliviInstallUI()});
 async function aliviInstall(){if(aliviInstalled())return;if(aliviInstallPrompt){const p=aliviInstallPrompt;aliviInstallPrompt=null;await p.prompt();return;}alert(/iPhone|iPad|iPod/i.test(navigator.userAgent)?'No Safari, toque em Compartilhar e Adicionar à Tela de Início.':'Abra o menu do navegador e procure Instalar aplicativo ou Adicionar à tela inicial. Se não aparecer, o navegador não oferece instalação neste momento.');}
 $('alivi-install').onclick=aliviInstall;$('auth-install').onclick=aliviInstall;aliviInstallUI();
-// 3.11.20 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
+// 3.11.21 — atualização verificada, sem recarga enquanto houver trabalho não salvo.
 let aliviUpdateChecking=false,aliviUpdateSnooze=0,aliviUpdateReloading=false;
 const aliviUpdateDrafts=['message','title','content','feedback-body','project-name','agenda-title','finance-title','business-title','stock-title','finance-amount','business-amount','stock-amount','finance-account','business-account'];
 function aliviSafeReload(){
