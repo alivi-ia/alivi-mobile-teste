@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='3.11.22',KEY='alivi-mobile-notes-v1';
+const VERSION='3.11.23',KEY='alivi-mobile-notes-v1';
 const $=id=>document.getElementById(id);
 let uid="", notes=[];
 let communicationRows=[], communicationRequest=null, communicationLast=0;
@@ -643,7 +643,7 @@ async function readChatMemories(){
 }
 
 async function storeMemory(fact,g){const value=fact.trim();if(!value||value.length>1000)throw Error('Informe uma memória de até 1000 caracteres.');const key='explicit:'+canonical(value);const rows=await readMemories(10000);if(g!==generation)throw Error('Sessão alterada');if(rows.some(r=>canonical(r.memory_value)===canonical(value)||r.memory_key===key))return 'Esta memória já está salva no banco de dados.';await db('user_memory','POST','on_conflict=user_id,memory_key',{memory_key:key,memory_value:value},true);if(g!==generation)throw Error('Sessão alterada');const saved=await db('user_memory','GET',memoryScope()+'&select=id,memory_value&memory_key=eq.'+encodeURIComponent(key));if(!saved.some(r=>canonical(r.memory_value)===canonical(value)))throw Error('Gravação não confirmada pelo banco');return 'Memória salva no banco de dados.'}
-async function editMemory(row,g){const value=prompt('Edite a informação salva. O histórico não será alterado.',row.memory_value);if(value===null||g!==generation)return;const fact=(memoryFact(value)||value).trim();if(!fact||fact.length>1000)throw Error('Informe uma memória de até 1000 caracteres.');const key='explicit:'+canonical(fact);const rows=await readMemories(10000);if(g!==generation)return;if(rows.some(r=>r.id!==row.id&&(canonical(r.memory_value)===canonical(fact)||r.memory_key===key)))throw Error('Já existe outra memória com essa informação.');await db('user_memory','PATCH',memoryScope()+'&id=eq.'+encodeURIComponent(row.id),{memory_key:key,memory_value:fact},true);if(g!==generation)return;const saved=await db('user_memory','GET',memoryScope()+'&id=eq.'+encodeURIComponent(row.id)+'&select=memory_value,memory_key');if(g!==generation)return;if(saved.length!==1||saved[0].memory_value!==fact||saved[0].memory_key!==key)throw Error('Edição não confirmada pelo banco');await showMemories();if(g===generation)$('memory-status').textContent='Memória atualizada no banco de dados.'}
+async function editMemory(row,g){if(String(row.memory_key).startsWith(ALIVI_LIST_PREFIX)){alert('Para editar os itens desta lista de compras, use o chat e informe o nome da lista.');return;}const value=prompt('Edite a informação salva. O histórico não será alterado.',row.memory_value);if(value===null||g!==generation)return;const fact=(memoryFact(value)||value).trim();if(!fact||fact.length>1000)throw Error('Informe uma memória de até 1000 caracteres.');const key='explicit:'+canonical(fact);const rows=await readMemories(10000);if(g!==generation)return;if(rows.some(r=>r.id!==row.id&&(canonical(r.memory_value)===canonical(fact)||r.memory_key===key)))throw Error('Já existe outra memória com essa informação.');await db('user_memory','PATCH',memoryScope()+'&id=eq.'+encodeURIComponent(row.id),{memory_key:key,memory_value:fact},true);if(g!==generation)return;const saved=await db('user_memory','GET',memoryScope()+'&id=eq.'+encodeURIComponent(row.id)+'&select=memory_value,memory_key');if(g!==generation)return;if(saved.length!==1||saved[0].memory_value!==fact||saved[0].memory_key!==key)throw Error('Edição não confirmada pelo banco');await showMemories();if(g===generation)$('memory-status').textContent='Memória atualizada no banco de dados.'}
 // 3.11.3 — Correção explícita com correspondência única; não apaga registros antigos automaticamente.
 function aliviMemoryCorrection(q){
  const m=String(q||'').trim().match(/^(?:alivi[,!:]?\s+)?corrija\s+(?:a|minha)\s+mem[oó]ria\s*:\s*(.+?)\s+(?:para|por)\s*:\s*(.+)$/isu);
@@ -659,6 +659,7 @@ async function aliviCorrectMemory(change,g){
  const matches=rows.filter(r=>canonical(r.memory_value)===canonical(change.old));
  if(matches.length!==1)return 'Não encontrei uma única memória com esse texto exato. Confira Minhas memórias e use Editar memória. Nenhum registro foi alterado.';
  const row=matches[0],key='explicit:'+canonical(value);
+ if(String(row.memory_key).startsWith(ALIVI_LIST_PREFIX))return 'Para corrigir os itens desta lista de compras, informe o nome da lista e o item que deseja substituir. Nenhum registro foi alterado.';
  if(rows.some(r=>r.id!==row.id&&(canonical(r.memory_value)===canonical(value)||r.memory_key===key)))return 'Já existe uma memória igual à correção solicitada. Confira Minhas memórias. Nenhum registro foi alterado.';
  await db('user_memory','PATCH',memoryScope()+'&id=eq.'+encodeURIComponent(row.id),{memory_key:key,memory_value:value},true);
  if(account!==uid||g!==generation)throw Error('Sessão alterada');
@@ -666,6 +667,83 @@ async function aliviCorrectMemory(change,g){
  if(account!==uid||g!==generation||saved.length!==1||saved[0].memory_value!==value||saved[0].memory_key!==key)throw Error('Correção não confirmada pelo banco');
  return 'Memória corrigida no banco de dados: '+value;
 }
+// 3.11.23 — Listas de compras persistentes na memória da conta.
+// Apenas comandos explícitos; uma referência contextual vale somente para a
+// resposta imediatamente anterior da conversa ativa. Nunca delega gravação ao LLM.
+const ALIVI_LIST_PREFIX='explicit:lista-compras-v1:';
+function aliviListName(value){
+ const s=String(value||'').trim().replace(/^["“]|["”]$/gu,'').trim();
+ return /^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(s)?s:'';
+}
+function aliviListItem(value){
+ const s=String(value||'').trim();
+ return /^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,99}$/u.test(s)?s:'';
+}
+function aliviListText(name,items){return 'Lista de compras “'+name+'”:\n'+(items.length?items.map(x=>'• '+x).join('\n'):'(lista vazia)');}
+function aliviListStorage(name,items){return 'Lista de compras “'+name+'”: '+(items.length?items.join(' | '):'(lista vazia)');}
+function aliviListDecode(row){
+ if(!row||typeof row.memory_value!=='string'||typeof row.memory_key!=='string')throw Error('Registro de lista inválido');
+ const head=row.memory_value.match(/^Lista de compras “(.+)”: (.+)$/u),name=aliviListName(head?.[1]);
+ const items=head?.[2]==='(lista vazia)'?[]:String(head?.[2]||'').split(' | ').map(aliviListItem);
+ if(!name||row.memory_key!==ALIVI_LIST_PREFIX+agendaNorm(name)||items.some(x=>!x)||items.length>30||new Set(items.map(agendaNorm)).size!==items.length||row.memory_value!==aliviListStorage(name,items))throw Error('Formato da lista não confirmado. Nenhuma alteração realizada.');
+ return {name,items};
+}
+function aliviListIntent(q,history=[]){
+ const s=reminderRequestText(q).trim().replace(/[.!?]+$/u,'').trim();
+ const norm=agendaNorm(s);
+ if(/\b(?:se eu|se fosse|hipoteticamente|simule|exemplo)\b/.test(norm))return null;
+ let m,op,name='',old='',item='',items=[];
+ const prior=history.at(-1), priorUser=history.at(-2);
+ const contextual=prior?.role==='assistant'&&priorUser?.role==='user'&&/\blista\b/.test(agendaNorm(priorUser.text||''))?aliviListName(String(prior.text||'').match(/^Lista de compras “(.+)”:\n/u)?.[1]):'';
+ if((m=s.match(/^(?:crie|criar|monte|cadastre|fa[cç]a) (?:uma |a )?lista de compras (?:chamada|com o nome de) (.+?)(?:,\s*|\s+)(?:contendo|com) (.+)$/iu))){op='create';name=aliviListName(m[1]);items=m[2].split(/\s*,\s*|\s+e\s+/iu).map(aliviListItem);}
+ else if((m=s.match(/^(?:quais (?:s[aã]o os )?produtos est[aã]o na |quais (?:s[aã]o os )?produtos da |mostre |liste |consulte |exiba )(?:a |minha )?lista de compras (.+?)(?: atualizada)?$/iu))){op='read';name=aliviListName(m[1]);}
+ else if((m=s.match(/^(?:substitua|troque) (?:o |a )?(.+?) por (?:o |a )?(.+?) na lista de compras (.+)$/iu))){op='replace';old=aliviListItem(m[1]);item=aliviListItem(m[2]);name=aliviListName(m[3]);}
+ else if((m=s.match(/^(?:acrescente|adicione|inclua|coloque) (?:o |a )?(.+?) na lista de compras (.+)$/iu))){op='add';item=aliviListItem(m[1]);name=aliviListName(m[2]);}
+ else if((m=s.match(/^(?:retire|remova|exclua|apague) (?:o |a )?(.+?) da lista de compras (.+)$/iu))){op='remove';old=aliviListItem(m[1]);name=aliviListName(m[2]);}
+ else if((m=s.match(/^(?:retire|remova|substitua|troque) (?:o |a |os |as )?(.+?) (?:dessa lista|desta lista|da lista|da minha lista) e (?:coloque|adicione|acrescente) (?:o |a )?(.+?)(?: no lugar)?$/iu))){op='replace';old=aliviListItem(m[1]);item=aliviListItem(m[2]);name=contextual;}
+ else if((m=s.match(/^(?:acrescente|adicione|inclua|coloque) (?:o |a )?(.+?) (?:nessa mesma lista|nesta mesma lista|nessa lista|nesta lista|na lista|na minha lista)$/iu))){op='add';item=aliviListItem(m[1]);name=contextual;}
+ else if((m=s.match(/^(?:retire|remova|exclua|apague) (?:o |a )?(.+?) (?:dessa lista|desta lista|da lista|da minha lista)$/iu))){op='remove';old=aliviListItem(m[1]);name=contextual;}
+ else if(/^(?:crie|criar|monte|cadastre|faca|retire|remova|substitua|troque|acrescente|adicione|inclua|coloque|exclua|apague|mostre|liste|consulte|exiba|quais)\b/.test(norm)&&/\blista de compras\b/.test(norm))return {error:'Informe o nome da lista e os itens. Não alterei nenhuma lista.'};
+ else return null;
+ if(!name)return {error:'Qual é o nome da lista de compras? Não alterei nenhuma lista.'};
+ if(op==='create'&&(!items.length||items.length>30||items.some(x=>!x)||new Set(items.map(agendaNorm)).size!==items.length))return {error:'Informe até 30 itens distintos, separados por vírgula. Não alterei nenhuma lista.'};
+ if((['replace','remove'].includes(op)&&!old)||(['replace','add'].includes(op)&&!item))return {error:'Informe o item de forma clara. Não alterei nenhuma lista.'};
+ return {op,name,items,old,item};
+}
+function aliviListEq(value){return 'eq.'+encodeURIComponent('"'+String(value).replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"');}
+async function aliviListExecute(cmd,g){
+ if(cmd.error)return cmd.error;
+ const account=uid, current=()=>{if(!account||uid!==account||g!==generation)throw Error('Sessão alterada');};
+ current();
+ const key=ALIVI_LIST_PREFIX+agendaNorm(cmd.name), filter=memoryScope()+'&memory_key='+aliviListEq(key);
+ const fetchRow=async()=>{current();const rows=await db('user_memory','GET',filter+'&select=id,memory_key,memory_value');current();if(!Array.isArray(rows)||rows.length>1||rows.some(x=>x.memory_key!==key||!x.id))throw Error('Consulta da lista não confirmada');return rows[0]||null;};
+ const before=await fetchRow();
+ if(cmd.op==='create'){
+  if(before){const x=aliviListDecode(before);return aliviListText(x.name,x.items)+'\n\nEssa lista já existe. Não sobrescrevi os itens.';}
+  const value=aliviListStorage(cmd.name,cmd.items);if(value.length>1000)return 'A lista ultrapassa o limite de memória. Não alterei nenhuma lista.';
+  current();await db('user_memory','POST','on_conflict=user_id,memory_key',{memory_key:key,memory_value:value},true);current();
+  const saved=await fetchRow();if(!saved||saved.memory_value!==value)throw Error('Criação não confirmada; consulte a lista antes de tentar novamente.');
+  return aliviListText(cmd.name,cmd.items)+'\n\nLista salva e conferida no banco.';
+ }
+ if(!before)return 'Não encontrei a lista de compras “'+cmd.name+'” salva nesta conta. Nenhuma lista foi alterada.';
+ const data=aliviListDecode(before),items=data.items.slice();
+ if(cmd.op==='read')return aliviListText(data.name,items);
+ const oldIndex=items.findIndex(x=>agendaNorm(x)===agendaNorm(cmd.old)), newIndex=items.findIndex(x=>agendaNorm(x)===agendaNorm(cmd.item));
+ if(['replace','remove'].includes(cmd.op)&&oldIndex<0)return aliviListText(data.name,items)+'\n\nNão encontrei o item solicitado. Não alterei a lista.';
+ if(cmd.op==='add'&&newIndex>=0)return aliviListText(data.name,items)+'\n\nEsse item já está na lista. Nenhuma duplicação realizada.';
+ if(cmd.op==='replace'&&newIndex>=0)return aliviListText(data.name,items)+'\n\nO novo item já está na lista. Não alterei a lista.';
+ if(cmd.op==='replace')items[oldIndex]=cmd.item;
+ else if(cmd.op==='add')items.push(cmd.item);
+ else if(cmd.op==='remove')items.splice(oldIndex,1);
+ else throw Error('Comando de lista desconhecido');
+ const value=aliviListStorage(data.name,items);if(items.length>30||value.length>1000)return 'A lista ultrapassa o limite de memória. Não alterei nenhuma lista.';
+ // Compare-and-set: não sobrescreve mudanças simultâneas de outro dispositivo.
+ current();const changed=await db('user_memory','PATCH',filter+'&id=eq.'+encodeURIComponent(before.id)+'&memory_value='+aliviListEq(before.memory_value),{memory_value:value},true);current();
+ if(!Array.isArray(changed)||changed.length!==1||changed[0].id!==before.id||changed[0].memory_value!==value)throw Error('Alteração não confirmada. Consulte a lista antes de tentar novamente.');
+ const saved=await fetchRow();if(!saved||saved.id!==before.id||saved.memory_value!==value)throw Error('Alteração não confirmada. Consulte a lista antes de tentar novamente.');
+ return aliviListText(data.name,items)+'\n\nLista atualizada e conferida no banco.';
+}
+
 // 3.10.17 — seleção local de memórias: sem chamadas extras de IA.
 const aliviMemoryStop=new Set('que com uma para qual quais meu minha meus minhas voce sobre das dos como este esta essa esse isso mais alivi memorize salvas salvo quero gostaria pode poderia favor tenho tem tinha sou sao estou esta entre pelo pela por nao sim agora hoje ontem muito tambem fazer feito onde quando quem quanto quantos quantas'.split(' '));
 function memoryWords(text){
@@ -1352,19 +1430,20 @@ async function sendChat(){
   const imageAnswer=attachedImage?await aliviAnalyzeImage(attachedImage,q,token):null;
   if(g!==generation)return;
   const localHistory=visibleMessages().slice(-40).map(m=>({role:m.role,text:m.text.slice(0,1500)}));const history=$('memory-only').checked?[]:localHistory.slice(-20);
+  const listCommand=attachedImage?null:aliviListIntent(q,history);
   const actionView={id:null};
-  const actionReply=attachedImage?null:await aliviActionTry(originalQuestion,history,token,g,actionView);
+  const actionReply=attachedImage||listCommand?null:await aliviActionTry(originalQuestion,history,token,g,actionView);
   if(g!==generation)return;
-  const coreReply=actionReply!==null?actionReply:attachedImage||(isDaily&&!aliviCoreScenarioCandidate(originalQuestion))?null:await aliviCoreTry(originalQuestion,history,token,g,readPlan,reportSpec);
+  const coreReply=actionReply!==null?actionReply:attachedImage||listCommand||(isDaily&&!aliviCoreScenarioCandidate(originalQuestion))?null:await aliviCoreTry(originalQuestion,history,token,g,readPlan,reportSpec);
   if(g!==generation)return;
   // Comandos explícitos e lembretes não precisam baixar a memória duas vezes.
   const naturalLedger=!attachedImage&&!reportSpec&&!isReminder&&!isAgenda?aliviNaturalLedger(q,localHistory):null;
-  let fact=(coreReply!==null||reportSpec||noReminder||isReminder||isAgenda||naturalLedger||attachedImage||nameChange||memoryChange)?'':memoryFact(reminderCleanVoiceLead(q));
-  if(coreReply===null&&!fact&&!reportSpec&&!noReminder&&!isReminder&&!attachedImage&&!nameChange&&!memoryChange&&/^(?:guarde|salve|registre|memorize|anote) (?:isso|essa informacao|esse detalhe)(?: (?:na|em) (?:minha |sua )?memoria)?[.!?]*$/.test(agendaNorm(reminderRequestText(q)))){const prev=[...visibleMessages()].reverse().find(m=>m.role==='user');if(prev&&prev.text.length<=1000&&!isReminderIntent(prev.text)&&!aliviNeedsManagement(prev.text)&&!AliviReports.intent(prev.text,localDay())){if(confirm('Salvar esta mensagem anterior na memória?\n\n'+prev.text))fact=prev.text;}}
-  const listMemory=!isReminder&&!attachedImage&&!fact&&!nameChange&&!memoryChange&&/\b(?:mostre|liste|exiba|consulte|quais)\b[\s\S]*\bmem[oó]rias?\b[\s\S]*\b(?:salvas?|permanentes?)\b/iu.test(q);
+  let fact=(listCommand||coreReply!==null||reportSpec||noReminder||isReminder||isAgenda||naturalLedger||attachedImage||nameChange||memoryChange)?'':memoryFact(reminderCleanVoiceLead(q));
+  if(!listCommand&&coreReply===null&&!fact&&!reportSpec&&!noReminder&&!isReminder&&!attachedImage&&!nameChange&&!memoryChange&&/^(?:guarde|salve|registre|memorize|anote) (?:isso|essa informacao|esse detalhe)(?: (?:na|em) (?:minha |sua )?memoria)?[.!?]*$/.test(agendaNorm(reminderRequestText(q)))){const prev=[...visibleMessages()].reverse().find(m=>m.role==='user');if(prev&&prev.text.length<=1000&&!isReminderIntent(prev.text)&&!aliviNeedsManagement(prev.text)&&!AliviReports.intent(prev.text,localDay())){if(confirm('Salvar esta mensagem anterior na memória?\n\n'+prev.text))fact=prev.text;}}
+  const listMemory=!listCommand&&!isReminder&&!attachedImage&&!fact&&!nameChange&&!memoryChange&&/\b(?:mostre|liste|exiba|consulte|quais)\b[\s\S]*\bmem[oó]rias?\b[\s\S]*\b(?:salvas?|permanentes?)\b/iu.test(q);
   let memory=[];
   // Pré-leitura paralela; a rejeição é tratada mesmo se uma ação local responder.
-  const memoryJob=(coreReply===null&&!reportSpec&&!isDaily&&!isReminder&&!isAgenda&&!naturalLedger&&!attachedImage&&!fact&&!listMemory&&!nameChange&&!memoryChange)?readChatMemories().then(rows=>({rows}),error=>({error})):null;
+  const memoryJob=(!listCommand&&coreReply===null&&!reportSpec&&!isDaily&&!isReminder&&!isAgenda&&!naturalLedger&&!attachedImage&&!fact&&!listMemory&&!nameChange&&!memoryChange)?readChatMemories().then(rows=>({rows}),error=>({error})):null;
   if(g!==generation)return;
   const user=stamp({role:'user',text:attachedImage?'[Imagem analisada; arquivo não armazenado]\n'+originalQuestion:originalQuestion});
   try{
@@ -1374,7 +1453,8 @@ async function sendChat(){
   if($('message').value.trim()===originalQuestion)$('message').value='';
   associate(user,project);messages.push(user);maybeTitleNewChat(project,q);chatSave();questionRecorded=true;
   let memoryStatus='',directReply=imageAnswer?.reply||'',receipt='',pdfText='';
-  if(coreReply!==null){directReply=coreReply;}
+  if(listCommand){try{directReply=await aliviListExecute(listCommand,g);}catch(e){if(g!==generation)return;directReply="Não consegui confirmar a operação da lista no banco. Consulte a lista antes de tentar novamente. "+e.message;}}
+  else if(coreReply!==null){directReply=coreReply;}
   else if(reportSpec){
    if(reportSpec.error)directReply=reportSpec.error;
    else if(reportSpec.previous){const last=[...visibleMessages()].reverse().find(m=>m.role==='assistant'&&AliviReports.parse(m.text));if(last){directReply=last.text;pdfText=last.text;receipt='Relatório';}else directReply='Solicite primeiro um relatório de fluxo de caixa, despesas ou estoque e depois peça para gerar em PDF.';}
